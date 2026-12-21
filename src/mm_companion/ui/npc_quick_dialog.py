@@ -217,7 +217,8 @@ class QuickNPCDialog(QDialog):
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         self._ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self._ok_button.setText("Create NPC")
+        self._count.valueChanged.connect(self._sync_quantity)
+        self._sync_quantity(self._count.value())
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addLayout(dialog_buttons(buttons, HELP_TEXT))
@@ -475,6 +476,9 @@ class QuickNPCDialog(QDialog):
         self._icon_caption.setText(npc_icons.icon(self._icon).label)
 
     # -- the result ----------------------------------------------------------
+
+    def _sync_quantity(self, count):
+        self._ok_button.setText("Create 1 NPC" if count == 1 else f"Create {count} NPCs")
 
     def _sync_ok(self) -> None:
         """A nameless NPC cannot be saved — the file name comes from it."""

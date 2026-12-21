@@ -113,6 +113,9 @@ class NoteEditor(QWidget):
         if self._stack.currentIndex() == _PREVIEW:
             self._render()
 
+    def pending_edit(self) -> bool:
+        return self._debounce.isActive()
+
     def flush(self) -> None:
         """Land a pending edit now, if the debounce is still counting."""
         if self._debounce.isActive():

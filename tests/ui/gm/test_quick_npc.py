@@ -351,7 +351,9 @@ def test_enter_after_clicking_a_preset_creates_rather_than_clicking_it_again(dia
     dialog.show()
     qapp.processEvents()
     auto = {b.text() for b in dialog.findChildren(QPushButton) if b.autoDefault()}
-    assert auto == {"Create NPC", "Cancel"}
+    assert auto == {"Create 1 NPC", "Cancel"}
+    dialog._count.setValue(4)
+    assert dialog._ok_button.text() == "Create 4 NPCs"
     QTest.mouseClick(dialog._preset_buttons["random"], Qt.MouseButton.LeftButton)
     QTest.mouseClick(dialog._next_icon, Qt.MouseButton.LeftButton)
     assert dialog.focusWidget() is dialog._name  # a click does not take the cursor

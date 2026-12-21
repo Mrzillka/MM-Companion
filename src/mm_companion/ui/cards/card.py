@@ -10,12 +10,110 @@ from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QMessageBox,
+    QPushButton,
     QSizePolicy,
     QWidget,
 )
 
 from mm_companion.ui import theme
 from mm_companion.ui.cards.drag import NODE_MIME
+from mm_companion.ui.control_icons import IconButton
+from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
+from mm_companion.ui.reflow import ReflowBox
+from mm_companion.ui.widgets import no_reentry, tinted_style
+
+
+def warning_link(title: str) -> QPushButton:
+    button = QPushButton(title)
+    button.setFlat(True)
+    button.setStyleSheet(tinted_style("tint.warning"))
+    button.clicked.connect(lambda: QMessageBox.information(button, title, button.toolTip()))
+    return button
+
+
+class _HeaderDetails(FlowContainer):
+    def sizeHint(self):
+        hint = super().sizeHint()
+        layout = self.layout()
+        widths = [
+            layout.itemAt(i).sizeHint().width()
+            for i in range(layout.count())
+            if not layout.itemAt(i).isEmpty()
+        ]
+        hint.setWidth(sum(widths) + max(0, len(widths) - 1) * layout.spacing())
+        return hint
+
+
+class CardHeader(ReflowBox, QWidget):
+    """Keep identity first, with secondary actions in a menu on narrow cards."""
+
+    def __init__(self, card: DraggableCard):
+        super().__init__()
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.identity = QWidget()
+        self.title = QHBoxLayout(self.identity)
+        self.title.setContentsMargins(0, 0, 0, 0)
+        self.row.addWidget(self.identity, 1)
+        self.details = _HeaderDetails()
+        self.flow = FlowLayout(self.details, spacing=int(theme.metric("space.sm")))
+        self.flow.setContentsMargins(0, 0, 0, 0)
+        self.row.addWidget(self.details)
+        card.state_label = QLabel()
+        self.state = card.state_label
+
+    def finish(self, commands: list[QPushButton], locked: bool) -> None:
+        self.title.addWidget(self.state)
+        self.commands = [] if locked else commands
+        self.more = IconButton()
+        self.more.describe("more", "Card actions")
+        self.title.addWidget(self.more)
+        self.more.clicked.connect(self._open_menu)
+        self.init_reflow()
+
+    def _open_menu(self) -> None:
+        menu = QMenu(self.more)
+        actions = {menu.addAction(button.toolTip()): button for button in self.commands}
+        chosen = menu.exec(self.more.mapToGlobal(self.more.rect().bottomLeft()))
+        menu.deleteLater()
+        if chosen in actions:
+            actions[chosen].click()
+
+    def reflow_parts(self):
+        return [self.identity, self.details]
+
+    def row_minimum_width(self):
+        widths = [
+            item.sizeHint().width()
+            for item in self.details.children()
+            if isinstance(item, QWidget) and (not item.isHidden() or item in self.commands)
+        ]
+        return (
+            max(self.identity.sizeHint().width(), int(theme.metric("column.card.identity")))
+            + sum(widths)
+            + self.REFLOW_SPACING * len(widths)
+        )
+
+    def apply_reflow(self, row):
+        self.row.setStretch(0, int(row))
+        self.row.setDirection(
+            QHBoxLayout.Direction.LeftToRight if row else QHBoxLayout.Direction.TopToBottom
+        )
+        for button in self.commands:
+            button.setVisible(row)
+        self.more.setVisible(bool(self.commands) and not row)
+        self.details.setVisible(
+            any(isinstance(w, QWidget) and not w.isHidden() for w in self.details.children())
+        )
+
+    @no_reentry
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.sync_reflow()
 
 
 def lerp(start: float, end: float, progress: float) -> float:
@@ -90,6 +188,7 @@ class DraggableCard(QFrame):
         policy.setVerticalPolicy(QSizePolicy.Policy.Minimum)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
+        self.state_label: QLabel | None = None
         self._clickable = False
         self._hovered = False
         self._press: QPoint | None = None

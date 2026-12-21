@@ -29,6 +29,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -58,6 +59,7 @@ from mm_companion.core.rules import (
 from mm_companion.core.session.model import KIND_MOD, KIND_NOTE, KIND_REQUEST, KIND_ROLL
 from mm_companion.ui import theme
 from mm_companion.ui.session_bridge import SessionBridge
+from mm_companion.ui.svg_assets import tinted_svg_pixmap
 from mm_companion.ui.toasts import announce
 from mm_companion.ui.widgets import (
     HelpButton,
@@ -138,7 +140,7 @@ def undo_button(tooltip: str, on_undo: Callable[[], None]) -> QPushButton:
 #: scrolls, and every one of them costs layout on each new roll.
 MAX_CARDS = 200
 
-EMPTY_TEXT = "No rolls yet — every roll at this table shows up here."
+EMPTY_TEXT = "No table rolls yet."
 
 #: Narrowest a roll history may get. A card carries a name, a headline and its
 #: star; below this its buttons truncate. Both histories pin this as a floor — a
@@ -471,7 +473,22 @@ def outcome_widget(outcome: str, *, failed: bool) -> QWidget:
     row.setSpacing(int(theme.metric("space.xxs")))
     row.addWidget(line, 1)
     help_button = HelpButton(warning, holder)
-    help_button.setText("⚠")
+    # A font's warning glyph can sit below the centre of the round help button.
+    help_button.setText("")
+    help_button.setAccessibleName("Outcome warning")
+    inset = 2 * int(theme.metric("border.width"))
+    size = help_button.size() - QSize(inset, inset)
+    help_button.setIconSize(size)
+    help_button.setIcon(
+        QIcon(
+            tinted_svg_pixmap(
+                "assets/control-warning.svg",
+                size,
+                help_button.devicePixelRatioF(),
+                theme.color("tint.warning"),
+            )
+        )
+    )
     row.addWidget(help_button)
     return holder
 
@@ -1806,6 +1823,7 @@ class ActionCard(HistoryCard):
     actionRequested = Signal(str)
     #: The action id — the card's second button (an aimed attack's Decline).
     secondRequested = Signal(str)
+    settled = Signal()
 
     def __init__(
         self,
@@ -1874,6 +1892,7 @@ class ActionCard(HistoryCard):
     def set_done(self, text: str) -> None:
         """The action is settled: say how, and take the button away."""
         self.pending = False
+        self.settled.emit()
         self.button.hide()
         if self.second_button is not None:
             self.second_button.hide()
@@ -1884,6 +1903,7 @@ class ActionCard(HistoryCard):
 class RollHistoryPanel(QWidget):
     """The shared roll log, newest first, fed by a :class:`SessionBridge`."""
 
+    waitingChanged = Signal(int)
     #: A card's star — the roll's parameters, for the roller to save or unsave.
     saveToggled = Signal(dict)
     #: A roll the GM struck with no live session to remove it from — so an owner
@@ -2234,6 +2254,20 @@ class RollHistoryPanel(QWidget):
         self._layout.insertWidget(0, card)
         self._trim()
         self._empty.setVisible(False)
+
+        if isinstance(card, ActionCard):
+            card.settled.connect(self._report_waiting)
+            self._report_waiting()
+
+    def _report_waiting(self):
+        self.waitingChanged.emit(len(self._waiting()))
+
+    def jump_to_oldest(self):
+        waiting = self._waiting()
+        if waiting:
+            button = waiting[-1].button
+            button.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            self._scroll.ensureWidgetVisible(button)
 
     def _roll_card(self, roll: dict) -> SessionRollCard:
         card = SessionRollCard(roll, own=self._is_own(roll), can_remove=self._gm)

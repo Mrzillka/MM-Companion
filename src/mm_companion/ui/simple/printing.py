@@ -226,9 +226,21 @@ class PrintDocument:
         bitmap — at a printer's resolution, a very large one, and text in a PDF that can
         no longer be selected. On paper every power is there to be read anyway.
         """
+        from mm_companion.ui.cards.rolls import RollLine
+        from mm_companion.ui.rank_pips import RankPips
         from mm_companion.ui.simple.style import TermLabel
 
         paper = paper_palette()
+        # The adjacent label already states the selected rank. Keep the
+        # printed value and remove only the live affordances on this copy.
+        for widget in self.root.findChildren(QWidget):
+            if isinstance(widget, RankPips) or widget.objectName() in {"releasePool", "rollGlyph"}:
+                widget.hide()
+            elif isinstance(widget, RollLine):
+                widget.setStyleSheet("")
+                for label in widget.findChildren(QLabel):
+                    if not isinstance(label, TermLabel):
+                        label.setStyleSheet("")
         widgets = [self.root, *self.root.findChildren(QWidget)]
         for widget in widgets:
             widget.setPalette(paper)
@@ -279,7 +291,17 @@ class PrintDocument:
 
     def page_breaks(self, page_height: int) -> list[tuple[int, int]]:
         """Where each page starts and ends, in the copy's own pixels."""
-        return page_breaks(self.page, self.page.height(), page_height)
+        # A bottom margin or stretch past the last box can spill onto an
+        # otherwise empty page. The printer already provides its own margin.
+        bottom = max(
+            (
+                box.mapTo(self.page, QPoint()).y() + box.height()
+                for box in self.boxes.values()
+                if box.isVisibleTo(self.page)
+            ),
+            default=self.page.height(),
+        )
+        return page_breaks(self.page, bottom, page_height)
 
     def render(self, painter: QPainter, top: int, bottom: int) -> None:
         """Draw the copy's band ``top..bottom`` at the painter's origin."""
@@ -545,6 +567,7 @@ class PrintResult:
 
     pages: int
     failed: bool = False
+    sparse_last_page: bool = False
 
 
 #: A print is being laid out or painted — see :func:`paint_document`.
@@ -607,7 +630,8 @@ def paint_document(sheet, printer, keys=None) -> PrintResult:
                 )
         finally:
             finished = painter.end()
-        return PrintResult(len(bands), failed=not finished)
+        sparse = len(bands) > 1 and bands[-1][1] - bands[-1][0] < band_height / 4
+        return PrintResult(len(bands), failed=not finished, sparse_last_page=sparse)
     finally:
         document.close()
         _painting = False
@@ -648,5 +672,12 @@ def print_with_preview(sheet, parent: QWidget | None = None, keys=None) -> None:
     printer.setDocName(library.display_name(sheet.character))
     dialog = QPrintPreviewDialog(printer, parent)
     dialog.setWindowTitle(f"Print — {library.display_name(sheet.character)}")
-    dialog.paintRequested.connect(lambda target: paint_document(sheet, target, keys))
+    title = dialog.windowTitle()
+
+    def preview(target):
+        result = paint_document(sheet, target, keys)
+        warning = " — Last page less than ¼ full" if result.sparse_last_page else ""
+        dialog.setWindowTitle(title + warning)
+
+    dialog.paintRequested.connect(preview)
     dialog.exec()

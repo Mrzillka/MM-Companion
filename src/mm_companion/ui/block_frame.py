@@ -34,17 +34,18 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QScrollArea,
     QSizePolicy,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from mm_companion.ui import theme
 from mm_companion.ui.block_sizes import RecommendedSize
+from mm_companion.ui.control_icons import IconButton
 from mm_companion.ui.drop_feedback import DropFeedback
 from mm_companion.ui.frameless import apply_window_flags, describe_on_top, size_grip_row
+from mm_companion.ui.reflow import SHED_HYSTERESIS
 from mm_companion.ui.wheel_guard import has_scroll_range
-from mm_companion.ui.widgets import ElidingLabel
+from mm_companion.ui.widgets import ElidingLabel, no_reentry
 
 #: How strongly a block dropped *into* is washed. Heavier than the default
 #: 0.10 a small target gets, because this one has no outline to help it: the
@@ -65,46 +66,14 @@ class DragHost(Protocol):
     def request_menu(self, key: str, global_pos: QPoint) -> None: ...
 
 
-#: The glyphs the chrome buttons wear. U+1F588 black pushpin rather than U+1F4CC,
-#: because the plain symbol keeps the row monochrome where the emoji pushpin would
-#: put a colour glyph in every block's header; U+2197 north-east arrow for "pop
-#: out"; U+2715 multiplication x for "close".
-PIN_GLYPH = "🖈"
-FLOAT_GLYPH = "↗"
-CLOSE_GLYPH = "✕"
-
-
-def chrome_button(glyph: str, tip: str = "") -> QToolButton:
-    """One of the little buttons at the right of a block's chrome.
-
-    Shared with :class:`~mm_companion.ui.tab_group.TabGroupFrame`, whose tab bar
-    carries the same three acting on whichever block is showing. They have to look
-    and behave identically — they are the same buttons in a different holder — and
-    two spellings of "flat, arrow cursor, one glyph" is how they stop being.
-    """
-    button = QToolButton()
-    button.setText(glyph)
-    button.setAutoRaise(True)
-    button.setCursor(Qt.CursorShape.ArrowCursor)
-    if tip:
-        button.setToolTip(tip)
+def chrome_button(key: str, name: str) -> IconButton:
+    button = IconButton()
+    button.describe(key, name)
     return button
 
 
 class TitleBar(QFrame):
-    """A block's header: the drag handle plus pin, float and close buttons.
-
-    Left-drag on the bar drives the canvas drag gesture; the buttons park the
-    block in the pinned strip, pop it out into its own window, or hide it. Clicks
-    on the buttons are consumed by them, so they never start a drag.
-
-    The ``🖈`` button **means different things in different homes**, which is not a
-    trick but the honest reading of one glyph: on the page or in the strip it pins
-    the block *to the strip*, and in its own window — where the strip is not
-    somewhere it can go without ceasing to be a window — it pins the window *above
-    other applications*. Pinning is what the glyph says; what it pins to is
-    whatever the block is currently beside. :meth:`set_floating` swaps the two.
-    """
+    """Drag handle and actions for a single docked, pinned or floating block."""
 
     def __init__(self, key: str, title: str, host: DragHost, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -114,8 +83,11 @@ class TitleBar(QFrame):
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 2, 4, 2)
-        layout.setSpacing(2)
+        gap = int(theme.metric("space.xs"))
+        layout.setContentsMargins(
+            int(theme.metric("space.lg")), gap, int(theme.metric("space.sm")), gap
+        )
+        layout.setSpacing(gap)
 
         # An eliding label, so a block's width comes from its content and not from
         # the length of its caption: a section's live title grows ("Abilities — 24
@@ -125,48 +97,75 @@ class TitleBar(QFrame):
         self._label.setObjectName("blockTitleLabel")
         layout.addWidget(self._label, stretch=1)
 
-        # Whether this block is in a window of its own, which is what the pin
-        # button means by "pin" — see the class docstring.
         self._floating = False
-        # The pin's tooltip is set by :meth:`set_floating`, which is the only thing
-        # that knows what this block's pin currently means.
-        self._pin_button = chrome_button(PIN_GLYPH)
+        self._pinned = False
+        self._pin_button = chrome_button("pin", "Pin to sheet")
         self._pin_button.clicked.connect(self._pin_clicked)
-        layout.addWidget(self._pin_button)
-
-        self._float_button = chrome_button(FLOAT_GLYPH, "Pop this block out into its own window")
+        self._float_button = chrome_button("float", "Float block")
         self._float_button.clicked.connect(lambda: self._host.request_float(self._key))
-        layout.addWidget(self._float_button)
-
-        self._close_button = chrome_button(
-            CLOSE_GLYPH, "Hide this block (reopen from the View menu)"
-        )
+        self._close_button = chrome_button("close", "Hide block")
+        self._close_button.setToolTip("Hide block (reopen from View)")
+        if key.partition("#")[0] == "notes":
+            self._close_button.setAccessibleName("Hide Notes block")
+            self._close_button.setToolTip("Hide Notes block (reopen from View)")
         self._close_button.clicked.connect(lambda: self._host.request_hide(self._key))
-        layout.addWidget(self._close_button)
+        self._more = chrome_button("more", "Block actions")
+        self._more.clicked.connect(self._open_menu)
+        for button in (self._pin_button, self._float_button, self._close_button, self._more):
+            layout.addWidget(button)
+        self._more.hide()
+        self._more.setToolTip(f"{title} — Block actions")
 
-        # Last, once every button it dresses exists.
-        self.set_floating(False)
+    def _open_menu(self) -> None:
+        self._host.request_menu(self._key, self._more.mapToGlobal(self._more.rect().bottomLeft()))
+
+    def set_pinned(self, pinned: bool) -> None:
+        if self._pinned != pinned:
+            self._pinned = pinned
+            if not self._floating:
+                self._describe_pin()
+
+    def _describe_pin(self) -> None:
+        if self._floating:
+            on_top = self._pin_button.isChecked()
+            self._pin_button.describe(
+                "top", "Stop keeping on top" if on_top else "Keep on top", describe_on_top(on_top)
+            )
+        elif self._pinned:
+            self._pin_button.describe(
+                "unpin", "Unpin from sheet", "Unpin from sheet and return to the page"
+            )
+        else:
+            self._pin_button.describe("pin", "Pin to sheet", "Pin to sheet in the fixed strip")
 
     def set_floating(self, floating: bool, *, on_top: bool = False) -> None:
-        """Say which home this block is in, which decides what its ``🖈`` pins.
+        self._floating = floating
+        self._pin_button.setCheckable(floating)
+        self._pin_button.setChecked(floating and on_top)
+        self._describe_pin()
+        self._fit_actions()
 
-        In a window of its own the pin is a **toggle** — the window stays above
-        other applications, or it does not — so it is checkable there and a plain
-        action everywhere else. The float button goes with it: a window already is
-        popped out, and ``↗`` on it would do nothing.
-        """
-        self._floating = bool(floating)
-        self._float_button.setVisible(not self._floating)
-        self._pin_button.setCheckable(self._floating)
-        if self._floating:
-            self._pin_button.setChecked(bool(on_top))
-            self._pin_button.setToolTip(describe_on_top(on_top))
-            return
-        self._pin_button.setChecked(False)
-        self._pin_button.setToolTip(
-            "Pin this block to the fixed strip (or drag it there); "
-            "click again to send it back to the page"
-        )
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_actions()
+
+    @no_reentry
+    def _fit_actions(self) -> None:
+        row = self.layout()
+        margins = row.contentsMargins()
+        needed = margins.left() + margins.right()
+        needed += (2 if self._floating else 3) * (self._pin_button.width() + row.spacing())
+        # Leave space for the block name, even if a live point total is elided.
+        needed += self._label.fontMetrics().horizontalAdvance(self.title_text().split(" — ")[0])
+        folded = not self._more.isHidden()
+        narrow = self.width() < needed + (SHED_HYSTERESIS if folded else 0)
+        self._more.setVisible(narrow)
+        self._pin_button.setVisible(not narrow)
+        self._float_button.setVisible(not narrow and not self._floating)
+        self._close_button.setVisible(not narrow)
 
     def _pin_clicked(self) -> None:
         if self._floating:
@@ -179,6 +178,9 @@ class TitleBar(QFrame):
     def set_title(self, text: str) -> None:
         """Update the drag handle's caption (a section reports its live title here)."""
         self._label.setText(text)
+        self._more.setToolTip(f"{text} — Block actions")
+        if self.isVisible():
+            self._fit_actions()
 
     def title_text(self) -> str:
         """The caption in full, even when the bar is too narrow to show all of it."""

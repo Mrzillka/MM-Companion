@@ -54,6 +54,39 @@ def _settle(times: int = 5) -> None:
         QApplication.processEvents()
 
 
+def test_small_screen_pairs_then_stacks_without_overwriting_a_saved_page(make_sheet):
+    sheet = make_sheet()
+    sheet.resize(800, 580)
+    _settle()
+    canvas = sheet.canvas
+    canvas.hide_block("notes")
+    canvas.merge_blocks("powers", "equipment")
+    _settle()
+    original = sheet.arrangement()
+    canvas.set_small_screen(True)
+    _settle()
+    assert canvas._rows[:6] == [
+        ["base_info", "character_image"],
+        ["system_info"],
+        ["abilities", "resistances"],
+        ["conditions"],
+        ["skills"],
+        ["advantages"],
+    ]
+    sheet.resize(550, 455)
+    _settle()
+    assert all(len(row) == 1 for row in canvas._rows)
+    state = sheet.save_layout()
+    sheet.reset_layout()
+    assert sheet.restore_layout(state)
+    sheet.resize(800, 580)
+    _settle()
+    assert ["abilities", "resistances"] in canvas._rows
+    canvas.set_small_screen(False)
+    _settle()
+    assert sheet.arrangement() == original
+
+
 def page_rows(sheet) -> list[list[str]]:
     """The page's top-level rows, each as a flat list of keys.
 
@@ -118,6 +151,25 @@ def test_save_restore_round_trips_a_floated_block(make_sheet) -> None:
     restored = sheet.arrangement()
     assert "powers" in restored["floating"]
     assert page_rows(sheet)[0] == ["skills"]
+
+
+def test_floating_and_restoring_keep_the_title_and_grip_on_screen(make_sheet):
+    sheet = make_sheet()
+    bounds = sheet.screen().availableGeometry()
+    sheet.canvas.float_block("skills", pos=bounds.bottomRight())
+    _settle()
+    assert bounds.contains(sheet.canvas.block_window("skills").geometry())
+
+    layout = sheet.arrangement()
+    layout["floating"]["skills"].update(
+        x=bounds.right() + 5000, y=bounds.top(), w=360, h=bounds.height() * 2, on_top=False
+    )
+    assert sheet.canvas.apply_arrangement(layout)
+    _settle()
+    restored = sheet.canvas.block_window("skills").geometry()
+    assert bounds.contains(restored)
+    assert restored.width() == 360
+    assert not sheet.arrangement()["floating"]["skills"]["on_top"]
 
 
 def test_hidden_block_survives_relayout_and_reopens(make_sheet) -> None:
@@ -467,9 +519,9 @@ class TestTheTitleBarMenu:
         sheet = make_sheet()
         assert self._labels(sheet, "skills") == [
             "Fit to content",
-            "Pin to the strip",
-            "Pop out into its own window",
-            "Close",
+            "Pin to sheet",
+            "Float block",
+            "Hide block",
         ]
 
     def test_a_pinned_block_is_offered_the_way_back(self, make_sheet) -> None:
@@ -478,8 +530,8 @@ class TestTheTitleBarMenu:
         _settle()
 
         labels = self._labels(sheet, "skills")
-        assert "Send back to the page" in labels
-        assert "Pin to the strip" not in labels
+        assert "Unpin from sheet" in labels
+        assert "Pin to sheet" not in labels
 
     def test_a_floated_block_is_offered_docking_and_staying_on_top(self, make_sheet) -> None:
         sheet = make_sheet()
@@ -488,8 +540,8 @@ class TestTheTitleBarMenu:
 
         labels = self._labels(sheet, "skills")
         assert "Dock back on the page" in labels
-        assert "Keep above other windows" in labels
-        assert "Pop out into its own window" not in labels
+        assert "Keep on top" in labels
+        assert "Float block" not in labels
 
     def test_an_unknown_block_offers_nothing_rather_than_raising(self, make_sheet) -> None:
         sheet = make_sheet()
@@ -510,9 +562,26 @@ class TestTheTitleBarMenu:
     def test_closing_from_the_menu_is_the_close_button(self, make_sheet) -> None:
         sheet = make_sheet()
         menu = sheet.canvas.block_menu("skills")
-        close = next(action for action in menu.actions() if action.text() == "Close")
+        close = next(action for action in menu.actions() if action.text() == "Hide block")
 
         close.trigger()
         _settle()
 
         assert sheet.canvas.is_hidden("skills")
+
+
+def test_gather_staggers_colliding_titles_and_can_be_undone(make_sheet):
+    canvas = make_sheet().canvas
+    keys = ["skills", "powers", "equipment"]
+    for key in keys:
+        canvas.float_block(key)
+    windows = [canvas.block_window(key) for key in keys]
+    for window in windows:
+        window.setGeometry(120, 120, 350, 320)
+    _settle()
+    before = [w.geometry() for w in windows]
+    canvas.gather_floating()
+    assert len({w.y() for w in windows}) == 3
+    assert all(w.screen().availableGeometry().contains(w.geometry()) for w in windows)
+    canvas._undo_gather()
+    assert [w.geometry() for w in windows] == before

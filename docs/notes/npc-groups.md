@@ -38,9 +38,9 @@ resists as a group yet (see "Group rolls" below).
 
 ## How a group is drawn
 
-- `ui/npc_group.py` `NPCGroupCard`: a frame with a header (name, ×N, "2 up · 2 down"
-  from `defeat_state`, ☰ menu: Rename, Put all on / Take all off the Scene, Ungroup) and
-  one **row** per member.
+- `ui/npc_group.py` draws each `NPCGroupCard` with its name, count, Collapse or Expand
+  and an Actions menu. The header shows the up/down summary from `defeat_state` while
+  collapsed or when any member is down. Collapsing hides the live rows together.
 - A row is an ordinary `NPCCard` built with `row=True`, not a second widget: the same
   signals, menus, tiles, damage row and defeat look, wired by the one
   `GMWindow._build_npc_card`. Row mode lays the pieces along one `FlowLayout` that

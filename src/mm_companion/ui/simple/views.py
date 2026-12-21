@@ -72,6 +72,7 @@ from mm_companion.core.rules import (
 from mm_companion.ui import theme
 from mm_companion.ui.advantage_parameters import parameter_display
 from mm_companion.ui.advantage_uses import UsePips
+from mm_companion.ui.control_icons import IconButton
 from mm_companion.ui.damage_row import DamageRow
 from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
 from mm_companion.ui.sections.character_image import ScalingImageLabel
@@ -277,7 +278,12 @@ class SystemView(_View):
 
         self.hero_points = HeroPointsWidget()
         self.hero_points.valueChanged.connect(self._on_hero_points)
-        self._hero_row = CaptionBox("Hero Points", self.hero_points)
+        if context.live:
+            self._hero_row = CaptionBox("Hero Points", self.hero_points)
+        else:
+            self.hero_points.setParent(self)
+            self.hero_points.hide()
+            self._hero_row = StatBox("Hero Points")
         self._boxes.addWidget(self._hero_row)
 
         self.speed = _ClickLabel()
@@ -357,7 +363,9 @@ class SystemView(_View):
 
         self._hero_row.setVisible(not self.context.npc)
         points = int(character.characteristics.get("hero_points", 0) or 0)
-        if self.hero_points.value() != points:
+        if not self.context.live:
+            self._hero_row.set_value(str(points))
+        elif self.hero_points.value() != points:
             self.hero_points.set_value(points)
 
         lines = condition_speed_lines(character, data)
@@ -412,6 +420,7 @@ class AbilitiesView(_View):
         super().__init__(context)
         layout = _vbox(self)
         _container, flow = _flow(layout)
+        flow.balance_last_row = True
         self.boxes: dict[str, StatBox] = {}
         for ability in self._data.abilities:
             box = StatBox(ability.abbr or ability.name[:3].upper())
@@ -447,6 +456,7 @@ class ResistancesView(_View):
         super().__init__(context)
         layout = _vbox(self)
         _container, flow = _flow(layout)
+        flow.balance_last_row = True
         self.boxes: dict[str, StatBox] = {}
         for resistance in self._data.resistances:
             box = StatBox(resistance.abbr or resistance.name)
@@ -648,12 +658,12 @@ class AdvantagesView(_View):
         subject = parameter_display(spec, selection.parameter, self._data)
         return f"{text} ({subject})" if subject else text
 
-    def _use_pips(self, selection) -> UsePips | None:
+    def _use_pips(self, selection) -> QWidget | None:
         """The dots of an advantage spent at the table, or ``None`` for any other.
 
         Only a bought one (a granted advantage has nowhere to keep a count). A click goes
         through the Advantages block, which writes the model and the history line; on
-        paper the dots are drawn but are not a control.
+        paper only the remaining count is shown.
         """
         total = advantage_uses(self._data, selection)
         if not total or not any(s is selection for s in self._character.advantages):
@@ -661,6 +671,8 @@ class AdvantagesView(_View):
         section = self.context.section
         live = section is not None and hasattr(section, "set_advantage_used")
         pips = UsePips(total, selection.used, interactive=live, name=selection.name)
+        if not self.context.live:
+            return term_label(f"{pips.left()} / {pips.total()} left", wrap=False)
         if live:
             pips.usedChanged.connect(lambda used, s=selection: section.set_advantage_used(s, used))
             pips.resetRequested.connect(section.reset_advantage_uses)
@@ -756,9 +768,9 @@ class ConditionsView(_View):
         super().__init__(context)
         layout = _vbox(self)
         live = context.live and hasattr(context.section, "choose_condition")
-        top = QHBoxLayout()
+        self._top = FlowContainer()
+        top = FlowLayout(self._top, spacing=int(theme.metric("space.sm")), trailing=1)
         top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(int(theme.metric("space.sm")))
         self.add_button = QToolButton()
         self.add_button.setText("+")
         self.add_button.setToolTip("Add a condition")
@@ -769,28 +781,14 @@ class ConditionsView(_View):
         self.damage.setToolTip("A Toughness save against damage: made, or failed by 1, 2, 3")
         self.damage.stepChosen.connect(self._on_damage)
         top.addWidget(self.damage)
-        top.addStretch()
-        from mm_companion.ui.sections.conditions import (
-            END_TURN_TEXT,
-            END_TURN_TIP,
-            START_TURN_TEXT,
-            START_TURN_TIP,
-        )
+        from mm_companion.ui.sections.conditions import TurnControls
 
-        # The live block's turn buttons: Start turn takes the temporary conditions off,
-        # End turn rolls what a turn's end shakes off (both through the live section).
-        self.start_button = QToolButton()
-        self.start_button.setText(START_TURN_TEXT)
-        self.start_button.setToolTip(START_TURN_TIP)
-        self.start_button.clicked.connect(lambda _c=False: self._call("start_turn"))
-        top.addWidget(self.start_button)
-        self.end_button = QToolButton()
-        self.end_button.setText(END_TURN_TEXT)
-        self.end_button.setToolTip(END_TURN_TIP)
-        self.end_button.clicked.connect(lambda _c=False: self._call("end_turn"))
-        top.addWidget(self.end_button)
-        self._top = QWidget()
-        self._top.setLayout(top)
+        self.turns = TurnControls(self._top)
+        self.start_button = self.turns.start
+        self.end_button = self.turns.end
+        self.start_button.clicked.connect(lambda: self._call("start_turn"))
+        self.end_button.clicked.connect(lambda: self._call("end_turn"))
+        top.addWidget(self.turns)
         layout.addWidget(self._top)
         self._top.setVisible(live)
         self._chips_host, self._chips = _flow(layout)
@@ -884,21 +882,23 @@ class ConditionsView(_View):
         if random:
             if rolled:
                 row.addWidget(term_label(f"— {rolled}", wrap=False))
-            die = QToolButton()
+            die = IconButton()
             die.setText("🎲")
             die.setAutoRaise(True)
-            die.setToolTip("Roll this turn's random action")
+            die.describe("roll", "Roll this turn's random action")
             die.clicked.connect(lambda _c=False, a=applied: self._roll_confused(a))
             row.addWidget(die)
         if recover:
             # The recovery check, as the full sheet's chip offers it: the roll goes
             # through the live section, and a made one comes back as a condition shed.
-            recovery = QToolButton()
+            recovery = IconButton()
             recovery.setText("🎲")
             recovery.setAutoRaise(True)
             from mm_companion.core.rules import condition_check_hint
 
-            recovery.setToolTip(condition_check_hint(self._data, applied))
+            recovery.describe(
+                "roll", f"Roll recovery for {name}", condition_check_hint(self._data, applied)
+            )
             roll_recovery = self._funnel("roll_recovery")
             recovery.clicked.connect(
                 lambda _c=False, a=applied, go=roll_recovery: go(a) if go else None
@@ -908,10 +908,10 @@ class ConditionsView(_View):
         if shed is not None and temporary:
             from mm_companion.ui.sections.conditions import DISMISS_GLYPH
 
-            dismiss = QToolButton()
+            dismiss = IconButton()
             dismiss.setText(DISMISS_GLYPH)
             dismiss.setAutoRaise(True)
-            dismiss.setToolTip(f"Take off {name}")
+            dismiss.describe("close", f"Take off {name}")
             dismiss.clicked.connect(lambda _c=False, a=applied: shed(a))
             row.addWidget(dismiss)
         if shed is not None:
@@ -943,8 +943,9 @@ class ConditionsView(_View):
             self._chips_host.setVisible(has_any)
             self._chips_host.refresh_height()
             self.empty.setVisible(not has_any)
-            self.start_button.setVisible(self._funnel("start_turn") is not None)
-            self.end_button.setVisible(self._funnel("end_turn") is not None)
+            self.turns.setVisible(
+                self._funnel("start_turn") is not None or self._funnel("end_turn") is not None
+            )
 
 
 # -- Notes, on paper ----------------------------------------------------------------

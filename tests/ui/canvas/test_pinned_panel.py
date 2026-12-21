@@ -53,6 +53,70 @@ def _settle(times: int = 5) -> None:
         QApplication.processEvents()
 
 
+@pytest.mark.parametrize("edge", ["left", "right", "top", "bottom"])
+def test_collapse_restores_the_live_strip_and_saves_expanded_extent(make_sheet, edge):
+    sheet = make_sheet(empty_strip=False)
+    canvas = sheet.canvas
+    canvas.set_pin_edge(edge)
+    sheet.board.set_extent(380)
+    _settle()
+    roller = sheet.dice.panel
+    roller._modifier_spin.setValue(7)
+    roller._modifier_spin.setFocus()
+    _settle()
+    assert sheet.focusWidget() is roller._modifier_spin
+    panel = sheet.board.panel
+    before = sheet.arrangement()["region"]
+    menu = panel.build_menu()
+    next(a for a in menu.actions() if a.text() == "Collapse pinned strip").trigger()
+    _settle()
+    assert panel.collapsed and not roller.isVisible()
+    assert sheet.board.extent() == panel.empty_extent()
+    assert sheet.arrangement()["region"] == dict(before, collapsed=True)
+    state = sheet.save_layout()
+    panel._handle.click()
+    _settle()
+    assert roller.isVisible() and roller._modifier_spin.value() == 7
+    assert sheet.focusWidget() is roller._modifier_spin
+    assert sheet.arrangement()["region"] == before
+    assert sheet.restore_layout(state)
+    _settle()
+    assert panel.collapsed
+    panel._handle.click()
+    _settle()
+    assert sheet.board.extent() == before["extent"]
+    assert sheet.dice.panel is roller
+
+
+def test_collapsing_preserves_block_scroll_and_split_proportions(make_sheet):
+    sheet = make_sheet(empty_strip=False)
+    sheet.pin_block("skills")
+    _settle()
+    board = sheet.board
+    _, splitter = next(iter(board.panel.split_paths()))
+    splitter.setSizes([650, 200])
+    board._extent = 268  # a deliberately narrow drag
+    board._apply_extent()
+    _settle()
+    bar = sheet.block_frame("skills")._scroll.verticalScrollBar()
+    bar.setValue(60)
+    assert bar.value() == 60
+    before = sheet.arrangement()["region"]
+    sheet.canvas.set_strip_collapsed(True)
+    _settle()
+    state = sheet.save_layout()
+    board.panel._handle.click()
+    _settle()
+    assert bar.value() == 60
+    assert sheet.arrangement()["region"] == before
+    sheet.reset_layout()
+    assert sheet.restore_layout(state)
+    _settle()
+    board.panel._handle.click()
+    _settle()
+    assert sheet.arrangement()["region"] == before
+
+
 def _wait(ms: int = 150) -> None:
     """Let real time pass, for the timers the strip uses to converge its thickness."""
     QTest.qWait(ms)
@@ -199,6 +263,9 @@ def test_floating_a_pinned_block_takes_it_out_of_the_strip(make_sheet) -> None:
 
     assert _pinned(sheet)["lines"] == []
     assert "conditions" in sheet.arrangement()["floating"]
+    frame = sheet.block_frame("conditions")
+    assert frame.isVisible()
+    assert frame.window() is sheet.canvas.block_window("conditions")
 
 
 def test_unpin_all_empties_the_strip(make_sheet) -> None:
@@ -213,6 +280,20 @@ def test_unpin_all_empties_the_strip(make_sheet) -> None:
     assert _pinned(sheet)["lines"] == []
     placed = [key for row in _rows(sheet) for key in row]
     assert {"conditions", "abilities"} <= set(placed)
+
+
+def test_restoring_an_empty_strip_releases_the_default_rollers_space(make_sheet):
+    sheet = make_sheet(empty_strip=False)
+    sheet.float_block("dice")
+    saved = sheet.save_layout()
+    sheet.reset_layout()
+    _settle()
+    assert sheet.restore_layout(saved)
+    _settle()
+    panel = sheet.board.panel
+    assert panel.is_empty()
+    assert panel.width() == panel.empty_extent()
+    assert sheet.block_frame("dice").window() is sheet.canvas.block_window("dice")
 
 
 def test_reset_layout_restores_the_default_strip(make_sheet) -> None:

@@ -214,6 +214,12 @@ preset — the same rule for the *look* that "no game rules in Python" is for th
 
 ## Bundled SVG artwork
 
+- **Control icons** use the `assets/control-*.svg` drawings and the existing
+  SVG renderer. `control_icons.IconButton` gives a target the size of
+  `column.chip-button` with an inset drawing. Keep the accessible action
+  name and keyboard hint in sync with the current state via `describe`.
+  The menu bar's lock action has a text fallback and retains Ctrl+E.
+
 - `ui/svg_assets.py` renders the bundled SVG artwork — the d20 and the hero-point pips —
   to pixmaps. **Eagerly**, at the screen's device pixel ratio: `QIcon` reads an SVG path
   lazily, at paint time, and `importlib.resources.as_file`'s extraction of a zipped

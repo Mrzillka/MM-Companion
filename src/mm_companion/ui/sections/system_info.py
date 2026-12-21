@@ -66,6 +66,7 @@ from mm_companion.core.rules import (
 )
 from mm_companion.ui import theme
 from mm_companion.ui.extra_effort import ExtraEffortDialog, character_effort_menu
+from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
 from mm_companion.ui.lock import set_widget_locked
 from mm_companion.ui.roll_click import ROLL_TOOLTIP, RollChip, attach_roll_click
 from mm_companion.ui.sections.cost_config_dialog import CostConfigDialog
@@ -129,7 +130,7 @@ class HeroPointsWidget(QWidget):
 
     valueChanged = Signal(int)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, wrap: bool = False) -> None:
         super().__init__(parent)
         self._lit: set[int] = set()
         self._buttons: list[QPushButton] = []
@@ -138,6 +139,11 @@ class HeroPointsWidget(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(int(theme.metric("space.xs")))
+        if wrap:
+            pips = FlowContainer()
+            row.addWidget(pips)
+            row = FlowLayout(pips, spacing=row.spacing())
+            row.setContentsMargins(0, 0, 0, 0)
         # The pip is the artwork edge to edge: a button frame or padding would
         # scale it down inside its own cell. The hover wash stands in for the
         # button chrome that goes with them.
@@ -149,7 +155,8 @@ class HeroPointsWidget(QWidget):
         self._style = style
         self._row = row
         self._grow_to(HERO_POINT_PIPS)
-        row.addStretch()
+        if not wrap:
+            row.addStretch()
         self._render()
 
     def _grow_to(self, count: int) -> None:
@@ -170,8 +177,10 @@ class HeroPointsWidget(QWidget):
             button.setToolTip("Click to spend or regain a Hero Point")
             button.clicked.connect(lambda _=False, i=index: self._on_click(i))
             self._buttons.append(button)
-            # Before the trailing stretch, so the row stays left-aligned as it grows.
-            self._row.insertWidget(index, button)
+            if isinstance(self._row, FlowLayout):
+                self._row.addWidget(button)
+            else:
+                self._row.insertWidget(index, button)
 
     def _shrink_to(self, count: int) -> None:
         """Drop pips past *count*, never below :data:`HERO_POINT_PIPS`."""
@@ -228,6 +237,8 @@ class HeroPointsWidget(QWidget):
         # rebuilt after a preset switch draws the new artwork.
         variant = theme.asset("hero-point")
         for i, button in enumerate(self._buttons):
+            action = "Spend" if i in self._lit else "Regain"
+            button.setAccessibleName(f"{action} Hero Point {i + 1}")
             pixmap = hero_point_pixmap(i in self._lit, self._pip_size, ratio, variant)
             button.setIcon(QIcon(pixmap))
 
@@ -348,7 +359,7 @@ class SpeedWidget(QWidget):
 
         layout = self._rows.layout()
         return "\n".join(
-            widget.text()
+            widget.text().replace("\u00a0", " ")
             for i in range(layout.count())
             if (widget := layout.itemAt(i).widget()) is not None
         )
@@ -508,8 +519,9 @@ def hero_point_note(previous: int, current: int) -> str:
 
 
 def _compact(label: str) -> str:
-    """Shorten a distance label for the compact speed row (``"15 feet"`` → ``"15 ft"``)."""
-    return label.replace(" feet", " ft").replace(" foot", " ft")
+    """Keep the number and its unit together while a speed row wraps."""
+    short = label.replace(" feet", " ft").replace(" foot", " ft")
+    return short.replace(" ", "\u00a0", 1)
 
 
 #: What the ground line's three columns are, which nothing on the sheet said. Shown
@@ -641,8 +653,8 @@ class SystemInfoSection(QGroupBox):
 
     def _build_power_points(self) -> QWidget:
         c = self._by_key.get("power_points")
-        container = QWidget()
-        row = QHBoxLayout(container)
+        container = FlowContainer()
+        row = FlowLayout(container, spacing=int(theme.metric("space.sm")))
         row.setContentsMargins(0, 0, 0, 0)
         self._pool_current = QLabel("—")
         self._pool_current.setToolTip("Spent — calculated from the build")
@@ -682,7 +694,6 @@ class SystemInfoSection(QGroupBox):
         row.addWidget(self._estimated_pl)
         row.addWidget(self._minion_check)
         row.addWidget(self._summoned_check)
-        row.addStretch()
         self._editable.append(self._power_points)
         self._editable.append(self._minion_check)
         self._editable.append(self._summoned_check)
@@ -701,8 +712,8 @@ class SystemInfoSection(QGroupBox):
 
     def _build_size(self) -> QWidget:
         c = self._by_key.get("size")
-        container = QWidget()
-        row = QHBoxLayout(container)
+        container = FlowContainer()
+        row = FlowLayout(container, spacing=int(theme.metric("space.sm")))
         row.setContentsMargins(0, 0, 0, 0)
         self._size_combo = QComboBox()
         if c:
@@ -727,7 +738,6 @@ class SystemInfoSection(QGroupBox):
         )
         row.addWidget(self._size_combo)
         row.addWidget(self._size_effective)
-        row.addStretch()
         self._editable.append(self._size_combo)
         return container
 
@@ -829,7 +839,7 @@ class SystemInfoSection(QGroupBox):
         self._pins.set_pinned(refs)
 
     def _build_hero_points(self) -> QWidget:
-        self._hero_points = HeroPointsWidget()
+        self._hero_points = HeroPointsWidget(wrap=True)
         self._hero_points.set_value(int(self._seed("hero_points", 1)))
         # What the total was before the change being handled, so a note can say
         # whether a point was spent or gained. Seeding is silent — the widget's own
@@ -921,6 +931,7 @@ class SystemInfoSection(QGroupBox):
         # shows it looks like any other bonus — so without this the only sign the
         # character is straining is a number that has quietly changed.
         self._effort_note = QLabel()
+        self._effort_note.setWordWrap(True)
         self._effort_note.setStyleSheet(tinted_style("tint.warning", bold=False))
         self._effort_note.setVisible(False)
         row = QWidget()

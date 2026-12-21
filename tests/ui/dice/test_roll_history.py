@@ -54,7 +54,9 @@ def test_damage_caveat_is_a_warning_instead_of_a_paragraph(qapp):
     widget = outcome_widget("Hit (unless the target is protected)", failed=False)
     assert [label.text() for label in widget.findChildren(QLabel)] == ["Hit!"]
     warning = widget.findChild(HelpButton)
-    assert warning.text() == "⚠" and "unless" in warning.help_text()
+    assert warning.accessibleName() == "Outcome warning"
+    assert not warning.icon().isNull()
+    assert "unless" in warning.help_text()
 
 
 @pytest.fixture(autouse=True)

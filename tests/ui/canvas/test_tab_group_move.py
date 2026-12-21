@@ -195,8 +195,8 @@ class TestTheMenus:
     def test_a_tab_offers_its_own_blocks_menu(self, canvas, qapp) -> None:
         labels = self.labels(canvas.block_menu("c"))
 
-        assert "Pop out into its own window" in labels
-        assert "Close" in labels
+        assert "Float block" in labels
+        assert "Hide block" in labels
 
     def test_and_the_one_item_that_is_about_being_in_a_group(self, canvas, qapp) -> None:
         assert "Move out of the group" in self.labels(canvas.block_menu("c"))

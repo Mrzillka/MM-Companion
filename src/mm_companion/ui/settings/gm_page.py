@@ -132,7 +132,8 @@ class GMPage(SettingsPage):
         column.addWidget(self._build_actions_box())
         column.addWidget(self._build_auto_apply_box())
         column.addWidget(self._build_heading())
-        column.addLayout(self._build_lists(), stretch=1)
+        self._pin_row = self._build_lists()
+        column.addLayout(self._pin_row, stretch=1)
         column.addLayout(self._build_actions())
         column.addWidget(self._build_status())
 
@@ -182,6 +183,19 @@ class GMPage(SettingsPage):
         title.setStyleSheet(BOLD_STYLE)
         stack.addWidget(with_help(title, NOTE_TEXT))
         return panel
+
+    def fit_lists(self, width: int) -> None:
+        from mm_companion.ui import theme
+        from mm_companion.ui.reflow import SHED_HYSTERESIS
+
+        row = self._pin_row
+        stacked = row.direction() == QHBoxLayout.Direction.TopToBottom
+        needed = sum(row.itemAt(i).widget().minimumSizeHint().width() for i in range(row.count()))
+        needed += int(theme.metric("space.lg")) * 4 + row.spacing()
+        if width < needed + (SHED_HYSTERESIS if stacked else 0):
+            row.setDirection(QHBoxLayout.Direction.TopToBottom)
+        else:
+            row.setDirection(QHBoxLayout.Direction.LeftToRight)
 
     def _build_lists(self) -> QHBoxLayout:
         row = QHBoxLayout()

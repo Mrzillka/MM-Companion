@@ -104,7 +104,9 @@ from mm_companion.ui.cards import (
     effects_block,
     simple_effects_block,
 )
+from mm_companion.ui.cards.card import CardHeader, warning_link
 from mm_companion.ui.extra_effort import add_power_effort_actions
+from mm_companion.ui.flow_layout import FlowLayout
 from mm_companion.ui.power_constructor import PowerConstructorWindow
 from mm_companion.ui.power_constructor.canvas import MODE_ARRAY_DYNAMIC
 from mm_companion.ui.sections.power_parts.activation import PowersActivationMixin
@@ -429,8 +431,19 @@ class PowersSection(
         """
         header = GroupHeader()
         header.powerDropped.connect(lambda src, gid=group.id: self._on_combine(src, gid))
-        row = QHBoxLayout(header)
+        # A single group's title, mode and cost used to impose their combined
+        # width on every other card, preventing the terms grids from reflowing.
+        split = self._pool_readout(group)
+        release = self._pool_release(group)
+        has_pool = split is not None or release is not None
+        bar = FlowLayout(
+            header, spacing=int(theme.metric("space.sm")), trailing=2 if has_pool else 1
+        )
+        bar.setContentsMargins(0, 0, 0, 0)
+        title = QWidget()
+        row = QHBoxLayout(title)
         row.setContentsMargins(0, 0, 0, 0)
+        bar.addWidget(title)
 
         grip = DragHandle()
         grip.setToolTip("Drag to move this group, or drop a power here to group it with this one")
@@ -439,7 +452,7 @@ class PowersSection(
         grip.setVisible(not self._locked)
 
         mode_label = _MODE_LABELS.get(_group_mode(group), _MODE_LABELS[STRUCTURE_INDEPENDENT])
-        label = QLabel(group.name or mode_label)
+        label = ElidingLabel(group.name or mode_label)
         label.setStyleSheet(BOLD_STYLE)
         row.addWidget(label)
 
@@ -458,7 +471,7 @@ class PowersSection(
             if mode and not group.name:
                 label.setText(mode.capitalize())
             else:
-                row.addWidget(term_label(mode, wrap=False))
+                bar.addWidget(term_label(mode, wrap=False))
         else:
             # Order matters: the lock keeps whichever segment is lit, so the mode has to
             # be set before it — see _ModeToggle.set_locked.
@@ -466,24 +479,23 @@ class PowersSection(
             toggle.set_mode(_group_mode(group))
             toggle.modeChanged.connect(lambda mode, g=group: self._set_group_mode(g, mode))
             toggle.set_locked(self._locked)
-            row.addWidget(toggle)
+            bar.addWidget(toggle)
 
-        row.addStretch()
+        if has_pool:
+            pool = QWidget()
+            row = QHBoxLayout(pool)
+            row.setContentsMargins(0, 0, 0, 0)
+            if split is not None:
+                row.addWidget(split)
+            # Handing the pool back stays live even on a locked sheet.
+            if release is not None:
+                row.addWidget(release)
+            bar.addWidget(pool)
 
-        split = self._pool_readout(group)
-        if split is not None:
-            row.addWidget(split)
-        # Stays in a locked sheet, unlike the rename and ungroup buttons either side of
-        # it: handing the pool back is the same free action the share dials are, and
-        # those are live locked too (:class:`_RankDial`).
-        release = self._pool_release(group)
-        if release is not None:
-            row.addWidget(release)
-        if split is not None or release is not None:
-            # The pool is a sentence and the cost beside it is a number; without a gap
-            # they read as one phrase ("not split 15 PP").
-            row.addSpacing(int(theme.metric("space.lg")))
-
+        summary = QWidget()
+        row = QHBoxLayout(summary)
+        row.setContentsMargins(0, 0, 0, 0)
+        bar.addWidget(summary)
         cost = QLabel(f"{node_display_cost(group, parent, self._data, self._character)} PP")
         cost.setEnabled(False)
         self._explain_cost(cost, group)
@@ -781,9 +793,9 @@ class PowersSection(
         window on screen and is slow to realize; the edit/remove buttons hit exactly
         that path, so the header must own them before their visibility is set.
         """
-        host = QWidget()
-        layout = QHBoxLayout(host)
-        layout.setContentsMargins(0, 0, 0, 0)
+        host = CardHeader(card)
+        layout = host.title
+        commands = []
 
         grip = DragHandle()
         grip.dragStarted.connect(card.start_drag)
@@ -807,7 +819,8 @@ class PowersSection(
         else:
             name.setStyleSheet(BOLD_STYLE)
         name.setFont(font)
-        layout.addWidget(name)
+        layout.addWidget(name, 1)
+        layout = host.flow
         card.set_hint_target(name)
 
         # A stunt says so, and says what it is a stunt *of*: it is a card of its own
@@ -833,8 +846,7 @@ class PowersSection(
         # Both markers are about the build, so the simple sheet leaves them out.
         violations = [] if self._simple else power_violations(power, self._character, self._data)
         if violations:
-            warning = QLabel("⚠")
-            warning.setStyleSheet(tinted_style("tint.warning"))
+            warning = warning_link("Power warning")
             warning.setToolTip("\n".join(violations))
             layout.addWidget(warning)
 
@@ -849,7 +861,6 @@ class PowersSection(
                 "Homerule power — carries manual (Edit by hand) overrides or a custom modifier."
             )
             layout.addWidget(homerule)
-        layout.addStretch()
 
         # The effect-level twin of a group header's pool line. An array exists at two
         # levels and so does its pool, but only the group level ever said so: a power
@@ -861,8 +872,6 @@ class PowersSection(
         release = self._effect_pool_release(power)
         if release is not None:
             layout.addWidget(release)
-        if pool is not None or release is not None:
-            layout.addSpacing(int(theme.metric("space.lg")))
 
         # Inside an array group a non-base member contributes only its flat pooled cost;
         # every other card shows its full assembled cost (node_display_cost decides). A
@@ -888,6 +897,7 @@ class PowersSection(
         edit.setFixedWidth(int(theme.metric("column.chip-button")))
         edit.setToolTip("Edit this power")
         edit.clicked.connect(lambda _checked=False, p=power: self._edit_power(p))
+        commands.append(edit)
         layout.addWidget(edit)
         edit.setVisible(not self._locked)
 
@@ -895,8 +905,10 @@ class PowersSection(
         remove.setFixedWidth(int(theme.metric("column.chip-button")))
         remove.setToolTip("Remove this power")
         remove.clicked.connect(lambda _checked=False, p=power: self._remove_power(p))
+        commands.append(remove)
         layout.addWidget(remove)
         remove.setVisible(not self._locked)
+        host.finish(commands, self._locked)
         return host
 
     # -- effect summary and dice footer -----------------------------------

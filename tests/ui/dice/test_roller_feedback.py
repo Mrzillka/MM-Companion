@@ -128,7 +128,7 @@ def test_a_long_pill_never_widens_the_roller(qapp) -> None:
     (pill,) = panel._quick_container.findChildren(_QuickRollButton)
     assert pill.full_text().startswith(long_name)
     assert pill.sizeHint().width() <= int(theme.metric("column.quick-roll-max"))
-    assert pill.text().endswith("…")
+    assert "…" in pill.text() and pill.text().endswith("+15")
     assert long_name in pill.toolTip()
     assert panel.minimumSizeHint().width() <= before
 

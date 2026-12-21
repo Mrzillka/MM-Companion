@@ -6,6 +6,15 @@ Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
 
 ## The page is a tree, and the user owns it
 
+- **View ▸ Small screen** previews a different edit page. The current page
+  stays under `page` in a saved arrangement. The optional `regular_page` holds
+  the previous split tree, including the active tabs. Switching back reconciles
+  added, pinned, floated and hidden blocks against that tree. Only a fresh
+  player window with little page width advertises the preview on its menu bar.
+  `BlockCanvas._fit_page` measures the page after the strip has taken its share.
+  It switches between paired rows and single rows only while the player has
+  kept the stock structure. The timer, hysteresis and re-entry guard keep that
+  rebuild outside the splitter resize and prevent a scrollbar from reversing it.
 - The arrangement is a **tree of splits and leaves** (`ui/layout_tree.py`), not a
   list of rows. A `Leaf` names one or more block keys — **one key is a plain
   block, two or more is a tab group**, which is the whole of the merge feature in
@@ -147,13 +156,20 @@ Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
   re-derived, since by then the arrangement is the new one and row *n* of it need
   not hold what row *n* held when the warning went up. The strip gets the rule for free — it renders with the page's own
   splitters — once the canvas follows its dividers, which until then it did not.
-- **Right-clicking a title bar opens the block's menu** (`BlockCanvas.block_menu`,
-  built rather than shown so it can be asked what it offers without an event
-  loop): Fit to content, the pin, the pop-out — with *keep above other windows*
-  when it already is one — and Close. Every item routes to a method that already
-  existed. It is not new behaviour; it is the first place several pieces of
-  existing behaviour can be *found* without knowing they are there. A block inside
-  a tab group lends its title bar to the group and so has no menu of its own yet.
+- **Block actions** live in `BlockCanvas.block_menu`. A right-click and the
+  narrow header's **…** button share it. A floating window uses the double
+  chevron for **Keep on top**, while a docked block has a pin for the strip.
+  `TabGroupFrame` keeps a list of full titles at every width. In tight space
+  the active caption moves onto the drag handle and the list replaces tab
+  navigation. Selection still goes through the tab bar for undo and persistence.
+- **Opening a window** calls `fit_opening_window` once the first native frame
+  is available. The sheet, GM board and Power Constructor use the work area
+  including the taskbar exclusion. Reapplying this on later shows would
+  interfere with the mini roller and deliberate window positions.
+- **Portrait** spends less width in a fresh Small screen pair when no image
+  is present. Choosing a picture leaves existing divider positions alone.
+  The menu looks up its actions at open time because the Python wrapper
+  for a borrowed action can expire when the block floats.
 - Beside the page is the **pinned strip** (`ui/pinned_panel.py`), the one place
   that does *not* scroll — and it is **the same engine as the page**. `PinnedPanel`
   renders a region tree through the very same `build_node`, so a block in the strip
@@ -200,6 +216,13 @@ Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
   last to claim a frame, and the rescue pass that follows only touches frames still
   inside the page's own stack (rescuing one the strip had just taken would undo the
   render order from the other direction).
+- **Collapse pinned strip** hides the scroll area on the edit sheet. The
+  `Pins` handle expands it. The same widgets retain scroll positions and the
+  last focused field. Skip reading splitter sizes while the strip is folded.
+  The optional `region.collapsed` flag saves this state, and `region.extent`
+  always stores the expanded thickness. Restoring a collapsed strip skips
+  the automatic fit so even a deliberately narrow drag survives. The GM
+  board uses the shared panel with collapse disabled.
 - **Nothing holds the window open any more.** `PinnedPanel.minimumSizeHint` used to
   report the strip's whole content, capped at the usable screen, precisely so the
   *window* would be held open rather than the strip clipping. That was right while a

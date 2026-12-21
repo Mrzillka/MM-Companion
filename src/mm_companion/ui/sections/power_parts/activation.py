@@ -160,6 +160,8 @@ class PowersActivationMixin:
         """
         role = self._activation_role(node, parent)
         target = 1.0 if self._node_is_inactive(node, parent, role) else 0.0
+        if card.state_label is not None and (card.is_clickable() or target):
+            card.state_label.setText("Off" if target else "On")
         previous = self._card_off_prev.get(node.id)
         self._card_off[node.id] = target
         if previous is None or previous == target or self.TRANSITION_MS <= 0:

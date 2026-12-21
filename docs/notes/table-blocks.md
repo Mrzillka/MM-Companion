@@ -4,6 +4,13 @@ Matters when touching Abilities, Resistances, Advantages or Skills.
 
 Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
 
+**Stat table detail** · Abilities and Resistances share `_StatTable`. Its
+row description reads the live cells, including hidden columns and the
+existing tooltips for modifier sources. Tab enters the table, arrows move
+between cells, Space repeats the description and Enter requests the same
+roll as a double-click. A separator has no roll. Inspecting a row must never
+load it or emit a roll.
+
 Those four blocks are the same thing seen four ways — an ordered list of rows in a
 `QTableWidget` that shows all of its content and never scrolls on its own (its
 *block* may, once it has been dragged smaller than the table can reflow to) — and each
@@ -227,23 +234,19 @@ Three things the blocks add on top:
   never part of the build, and a base a condition had rewritten would read as something
   the character *has*.
 
-- **Advantages** sheds its **Type** column and *only* its Type column. The
-  Description used to go next, and that was the wrong order of business for a column
-  of prose: prose has a way of getting narrower that a one-word category does not, so
-  it wraps and the row gets taller (`word_wrap`), and only past the point where even
-  that cannot help does the cell elide. Losing it outright skipped both. So the order
-  is **lose the Type, then break the lines, then crop**. The Advantage column is
-  `Fixed` at a width measured from the names, and in a panel narrower than the block
-  reads well at that was the whole panel — the stretching Description was left with
-  the remainder and broke one word to a line — so `_name_column_for` clamps it to the
-  panel, keeping the Description at least its own caption. That clamp is applied on
-  every resize (`_sync_name_columns`) past a **dead-band**, and the band is
-  load-bearing: every write there re-measures the wrapped rows, which changes the
-  block's height, which brings the block's scrollbar out or takes it away, which moves
-  the panel's width by the bar's extent and asks again — measured going round at
-  exactly twelve pixels a turn, forever.
-- **Advantages** dropped its ▲/▼ and "Remove" buttons for those gestures. Its picker
-  keeps "Add"; removal is a thing done *to a row*, so it is on the row.
+- **Advantages** sheds Type first and wraps the description. At a single
+  narrow panel, `_sync_details` lets the name and rank use the remaining
+  width beside Uses. The selected row's description moves below the list
+  as selectable text. Read it from the table item so the two views agree.
+  When more space returns, restore the fixed name column and the wrapping
+  description. Keep the dead band in both `_sync_details` and
+  `_sync_name_columns` because changing line breaks can toggle the scrollbar.
+  Wait for real geometry before choosing a mode for a prebuilt NPC sheet.
+- **The Advantages picker** gives search the full width when squeezed.
+  A subject, when required, gets a line of its own. Rank and Add stay
+  together. Remove remains available on the row's context menu in edit
+  mode even when the separate button is hidden. Reuse the same inputs
+  across both arrangements so a search in progress survives a resize.
 - **A granted advantage is an advantage everywhere except the budget.** An advantage's
   *mechanics* do not care which currency paid for it, so every resolver that reads an
   advantage's data fields reads `all_advantage_selections` — the bought list plus
@@ -308,6 +311,11 @@ Three things the blocks add on top:
   offers them, editably, and one whose focuses cannot be listed shows its `focus_note` as
   the prompt instead. The Enhanced Trait picker reads the same two fields, so the two
   places a focus is named offer the same thing.
+
+  `_FocusHeader` measures the skill name and both edit buttons. When they
+  would collide, **Add** opens both actions in one menu. A focus beneath
+  that header can show its qualifier alone. The tooltip and roll still use
+  the full name. Rebuilds restore the selection by `SkillRowKey`.
 
   Three rules keep a long focus name from being clipped, and all three are easy to
   re-break. A focused skill's header spans from **`COL_NAME`**, not from

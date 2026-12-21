@@ -301,7 +301,9 @@ class AreaDialog(QDialog):
             self.picker = ScenePicker(data)
             self.picker.add_destination("Put in the area", self.area.add_ref)
             if self.primary is not None:
-                self.picker.add_destination("Make the primary target", self.primary.add_ref)
+                self.picker.add_destination(
+                    "Make the primary target", self.primary.add_ref, action="Set primary"
+                )
             self.picker.set_scene(
                 [e for e in scene or [] if str(e.get("ref", "")) in self._names], portraits
             )
@@ -316,6 +318,12 @@ class AreaDialog(QDialog):
             layout.addStretch(1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self._instructions = QLabel()
+        self._instructions.setWordWrap(True)
+        outer.addWidget(self._instructions)
+        self._instructions.setVisible(self._online)
+        for button in self._mode_buttons.values():
+            button.toggled.connect(self._sync)
         self._ok = QPushButton("Send to GM" if self._online else "Roll")
         self._ok.setDefault(True)
         buttons.addButton(self._ok, QDialogButtonBox.ButtonRole.AcceptRole)
@@ -430,6 +438,16 @@ class AreaDialog(QDialog):
         ready = True
         if self._online:
             ready = bool(self.primary_ref() or self.target_refs())
+            count = len(self.target_refs()) + bool(self.primary_ref())
+            if not ready:
+                message = "Choose at least one target to send."
+            elif self.heals():
+                message = "One healing roll for everyone selected."
+            elif self.mode() == AREA_MODE_REQUEST:
+                message = "Each target rolls and applies their own result."
+            else:
+                message = "The GM handles NPCs. Players roll their own saves."
+            self._instructions.setText(f"{count} selected · {message}")
         self._ok.setEnabled(ready)
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt override)
@@ -634,6 +652,7 @@ class AreaWindow(ActionWindow):
             "Make the primary target",
             self.set_primary,
             lambda ref: not self.heals() and self._can_include(ref),
+            action="Set primary",
         )
         self._fill_powers()
         self._sync_attacker()

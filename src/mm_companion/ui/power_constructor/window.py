@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -17,7 +18,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
+    QTabBar,
     QTextEdit,
     QToolButton,
     QVBoxLayout,
@@ -61,6 +64,7 @@ from mm_companion.core.rules import (
 )
 from mm_companion.ui import theme
 from mm_companion.ui.attachment_dialog import AttachmentDialog
+from mm_companion.ui.frameless import fit_opening_window
 from mm_companion.ui.power_constructor.bricks import BrickList, BrickWidget, PaletteDropZone
 from mm_companion.ui.power_constructor.canvas import PowerCanvas
 from mm_companion.ui.power_constructor.common import (
@@ -70,6 +74,7 @@ from mm_companion.ui.power_constructor.common import (
     combat_focus_options,
 )
 from mm_companion.ui.power_constructor.terms_view import CostOverrideTarget, PowerTermsView
+from mm_companion.ui.reflow import SHED_HYSTERESIS
 from mm_companion.ui.wheel_guard import guard_wheel
 from mm_companion.ui.widgets import (
     BOLD_STYLE,
@@ -77,6 +82,7 @@ from mm_companion.ui.widgets import (
     help_markup,
     make_spin_box,
     muted_style,
+    no_reentry,
     tinted_style,
     with_help,
 )
@@ -197,7 +203,16 @@ class PowerConstructorWindow(QMainWindow):
         # player works in), and the read-only game-term summary. The summary lives in
         # its own column so it can grow with each added effect without ever shrinking
         # the construction canvas beside it.
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        root = QWidget()
+        outer = QVBoxLayout(root)
+        self._switch = QTabBar()
+        for title in ("Palette", "Build", "Game terms"):
+            self._switch.addTab(title)
+        self._switch.setCurrentIndex(1)
+        self._switch.hide()
+        self._compact_panels = False
+        self._split = QSplitter(Qt.Orientation.Horizontal)
+        splitter = self._split
         splitter.addWidget(self._build_palette())
         splitter.addWidget(self._build_build_panel())
         splitter.addWidget(self._build_summary_panel())
@@ -207,9 +222,22 @@ class PowerConstructorWindow(QMainWindow):
         # The palette opens wide enough for a brick's full cost subtitle, and can't be
         # dragged shut — it is the only way to add anything, so a collapsed palette
         # leaves the window with no visible way forward.
-        splitter.setSizes([330, 610, 290])
-        splitter.setCollapsible(0, False)
-        self.setCentralWidget(splitter)
+        self._wide_sizes = [330, 610, 290]
+        splitter.setSizes(self._wide_sizes)
+        splitter.splitterMoved.connect(self._remember_split)
+        splitter.setChildrenCollapsible(False)
+        splitter.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        header = QHBoxLayout()
+        header.addWidget(QLabel(("Editing " if self._editing else "New ") + self._noun))
+        header.addWidget(self._name, 1)
+        outer.addLayout(header)
+        outer.addWidget(self._switch)
+        outer.addWidget(splitter, 1)
+        outer.addLayout(self._totals)
+        self._switch.currentChanged.connect(self._select_panel)
+        for brick in self.palette_zone.findChildren(BrickWidget):
+            brick.addRequested.connect(self._add_brick)
+        self.setCentralWidget(root)
 
         if self._gear:
             self._terms.set_cost_override_target(self._cost_override_target())
@@ -237,6 +265,10 @@ class PowerConstructorWindow(QMainWindow):
         self._saved = False
         self._close_requested = False
         self._baseline = self._snapshot()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        fit_opening_window(self)
 
     def _snapshot(self) -> dict:
         """The build as saved data — what a close compares against to see edits."""
@@ -316,6 +348,56 @@ class PowerConstructorWindow(QMainWindow):
     )
 
     # -- left: the palette of bricks --------------------------------------
+    @no_reentry
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not hasattr(self, "_wide_sizes"):
+            return
+        threshold = sum(
+            theme.metric(f"column.constructor.{key}") for key in ("palette", "build", "terms")
+        )
+        compact = self.width() < threshold + (SHED_HYSTERESIS if self._compact_panels else 0)
+        if compact == self._compact_panels:
+            return
+        self._compact_panels = compact
+        self._switch.setVisible(compact)
+        self._select_panel(self._switch.currentIndex())
+        if not compact:
+            self._split.setSizes(self._wide_sizes)
+
+    def _remember_split(self) -> None:
+        # By the time the window receives resizeEvent the splitter has
+        # already squeezed its middle pane. Only a handle drag is a choice.
+        if not self._compact_panels:
+            self._wide_sizes = self._split.sizes()
+
+    def _select_panel(self, index: int) -> None:
+        for i in range(self._split.count()):
+            self._split.widget(i).setVisible(not self._compact_panels or i == index)
+
+    def _add_brick(self, mime: str, payload: str) -> None:
+        if mime == EFFECT_MIME:
+            self.canvas.add_effect(payload)
+        elif mime == CONFIGURATION_MIME:
+            self.canvas.add_configuration(payload)
+        else:
+            cards = self.canvas.cards
+            if not cards:
+                QMessageBox.information(self, "Add modifier", "Add an effect first.")
+                return
+            index = 0
+            if len(cards) > 1:
+                choices = [
+                    f"{i+1}. {effect_display_name(card.instance, self._data)}"
+                    for i, card in enumerate(cards)
+                ]
+                choice, ok = QInputDialog.getItem(self, "Add modifier", "Effect", choices, 0, False)
+                if not ok:
+                    return
+                index = choices.index(choice)
+            cards[index].attach_modifier(payload)
+        self._switch.setCurrentIndex(1)
+
     def _build_palette(self) -> QWidget:
         from PySide6.QtWidgets import QTabWidget  # local: only used here
 
@@ -357,7 +439,7 @@ class PowerConstructorWindow(QMainWindow):
                 ),
                 "Configurations",
             )
-        tabs.setMinimumWidth(300)
+        tabs.setMinimumWidth(int(theme.metric("column.constructor.palette")))
         # The palette is also where an attached chip is dragged to detach it.
         self.palette_zone = PaletteDropZone(tabs)
         return self.palette_zone
@@ -461,7 +543,7 @@ class PowerConstructorWindow(QMainWindow):
             "Item name (e.g. Combat Knife)" if self._gear else "Power name (e.g. Fire Blast)"
         )
         self._name.textChanged.connect(self._on_name_changed)
-        layout.addWidget(self._name)
+        self._name.setAccessibleName(f"{self._noun.title()} name")
 
         self._description = QTextEdit()
         self._description.setPlaceholderText("Description / flavor text")
@@ -500,7 +582,8 @@ class PowerConstructorWindow(QMainWindow):
         self._warning.setStyleSheet(tinted_style("tint.warning"))
         self._warning.setVisible(False)
         cost_row.addWidget(self._warning)
-        layout.addLayout(cost_row)
+        self._totals = cost_row
+        self._warning.setWordWrap(True)
 
         self.canvas = PowerCanvas(
             self.power,
@@ -517,22 +600,13 @@ class PowerConstructorWindow(QMainWindow):
         self.canvas.changed.connect(self._refresh_improvised)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setWidget(self.canvas)
-        layout.addWidget(scroll, stretch=1)
-
-        # A save bar pinned below the canvas hands the finished power to the sheet.
-        actions = QHBoxLayout()
-        actions.addStretch()
+        layout.addWidget(self.canvas, stretch=1)
+        scroll.setWidget(panel)
         self._save_button = QPushButton("Save Item" if self._gear else "Save Power")
-        self._save_button.setToolTip(
-            "Add this item to the character sheet"
-            if self._gear
-            else "Add this power to the character sheet"
-        )
+        self._save_button.setToolTip(f"Add this {self._noun} to the character sheet")
         self._save_button.clicked.connect(self._save_power)
-        actions.addWidget(self._save_button)
-        layout.addLayout(actions)
-        return panel
+        self._totals.addWidget(self._save_button)
+        return scroll
 
     # -- extended settings -------------------------------------------------
 

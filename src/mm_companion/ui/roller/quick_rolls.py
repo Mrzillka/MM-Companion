@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QDrag, QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QToolButton,
+    QToolTip,
     QWidget,
 )
 
@@ -25,10 +26,12 @@ from mm_companion.core.diagnostics import log_exception
 from mm_companion.core.rules import RollSpec, same_attack
 from mm_companion.ui import theme
 from mm_companion.ui.flow_layout import FlowContainer
+from mm_companion.ui.reflow import SHED_HYSTERESIS
 from mm_companion.ui.roll_history import (
     MAX_QUICK_ROLLS,
     quick_roll_key,
 )
+from mm_companion.ui.widgets import discard_widget, no_reentry
 
 # The quick-roll list is stored under this settings key as a list of plain dicts
 # ``{"bonus": int, "penalty": int, "name"?: str}`` so no Qt types leak into the JSON
@@ -71,7 +74,9 @@ def quick_label(params: dict) -> str:
     it is captioned short (:func:`recipe_caption`); the whole name is its tooltip.
     """
     if params.get("spec") and params.get("name"):
-        return recipe_caption(str(params["name"]), _params_label(params))
+        modifier = _params_label(params)
+        caption = recipe_caption(str(params["name"]), modifier)
+        return caption if modifier in caption.split() else f"{caption} {modifier}"
     return f"{params.get('name') or PLAIN_CHIP} {_params_label(params)}"
 
 
@@ -143,13 +148,15 @@ class _QuickRollButton(QToolButton):
     any width worked out by hand.
     """
 
-    def __init__(self, text: str, index: int) -> None:
+    def __init__(self, text: str, index: int, modifier: str) -> None:
         super().__init__()
         self._index = index
         self._press: QPoint | None = None
         # The whole caption; what is drawn may be cut short (see :meth:`_elide`).
         self._full = text
+        self._modifier = modifier
         self.setText(text)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAutoRaise(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -176,10 +183,9 @@ class _QuickRollButton(QToolButton):
         return QSize(min(snug, int(theme.metric("column.quick-roll-max"))), height)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        """An ellipsis and its air: the strip may squeeze a long pill that far, and never
-        widens the roller for it."""
-        least = self.fontMetrics().horizontalAdvance("…") + self._chrome()
-        return QSize(min(self.sizeHint().width(), least), super().sizeHint().height())
+        """A signed two-digit value, independent of the chosen name or roll."""
+        least = self.fontMetrics().horizontalAdvance("+88") + self._chrome()
+        return QSize(least, super().sizeHint().height())
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -188,9 +194,31 @@ class _QuickRollButton(QToolButton):
     def _elide(self) -> None:
         room = max(0, self.width() - self._chrome())
         metrics = QFontMetrics(self.font())
-        shown = metrics.elidedText(self._full, Qt.TextElideMode.ElideRight, room)
+        shown = self._full
+        if metrics.horizontalAdvance(shown) > room:
+            # A recipe's number comes before the maneuver list. Drop that
+            # list before shortening the name, always retaining the sign.
+            name = self._full.rpartition(" " + self._modifier)[0] or self._full
+            left = room - metrics.horizontalAdvance(" " + self._modifier)
+            short = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(0, left))
+            shown = f"{short} {self._modifier}".strip()
         if shown != self.text():
             self.setText(shown)
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        if event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason):
+            # Finish the focus change before showing the tip. Qt dismisses
+            # existing tips as part of the Tab key event.
+            QTimer.singleShot(0, self, self._show_focus_tip)
+
+    def _show_focus_tip(self) -> None:
+        if self.hasFocus() and self.isVisible():
+            QToolTip.showText(self.mapToGlobal(self.rect().bottomLeft()), self.toolTip(), self)
+
+    def focusOutEvent(self, event) -> None:
+        QToolTip.hideText()
+        super().focusOutEvent(event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
         if event.button() == Qt.MouseButton.LeftButton:
@@ -536,18 +564,68 @@ class RollerQuickRollsMixin:
         (:func:`~mm_companion.ui.roll_history.roll_parameters`): the difficulty in
         front of the player now beats one saved weeks ago.
         """
+        if not self._rolling:
+            self._load_quick_roll(entry)
+            self._start_roll()
+
+    def _load_quick_roll(self, entry: dict) -> None:
+        """Stage the same check as the pill without rolling it."""
         if self._rolling:
             return
-        if self._apply_recipe(entry):
-            # Rolled once and let go, as a named pill is: the lines are spent by the roll.
-            self._transient = True
-            self._start_roll()
-            return
-        self._modifier_spin.setValue(int(entry["bonus"]) - int(entry["penalty"]))
-        name = str(entry.get("name", "")).strip()
-        self.load_spec(RollSpec(label=name) if name else None)
-        self._transient = bool(name)
-        self._start_roll()
+        if not self._apply_recipe(entry):
+            self._modifier_spin.setValue(int(entry["bonus"]) - int(entry["penalty"]))
+            name = str(entry.get("name", "")).strip()
+            self.load_spec(RollSpec(label=name) if name else None)
+        # A staged name must also expire once the modifier has been spent.
+        self._transient = self.current_spec() is not None
+
+    @no_reentry
+    def _sync_quick_menu(self) -> None:
+        """Expose full labels before the compact strip loses their names."""
+        button = self._quick_menu_button
+        width = self._quick_container.width()
+        gap = SHED_HYSTERESIS if not button.isHidden() else 0
+        # A capped pill can elide even in a wide strip. Measure the complete
+        # names, including while Qt is still showing newly added children.
+        metrics = button.fontMetrics()
+        longest = max(
+            (metrics.horizontalAdvance(quick_label(e)) for e in self._quick_rolls), default=0
+        )
+        needed = longest + 2 * (int(theme.metric("space.sm")) + int(theme.metric("focus.width")))
+        narrow = len(self._quick_rolls) > 1 and (
+            width < needed + gap or needed > theme.metric("column.quick-roll-max")
+        )
+        if narrow:
+            label = "Quick rolls"
+            room = button.fontMetrics().horizontalAdvance(label) + int(
+                theme.metric("column.chip-button")
+            )
+            button.setText(label if width >= room else "…")
+        button.setVisible(narrow)
+
+    def _fill_quick_menu(self) -> None:
+        menu = self._quick_menu_button.menu()
+        for child in menu.findChildren(QMenu):
+            child.deleteLater()
+        menu.clear()
+        for entry in self._quick_rolls:
+            full = self._quick_title(entry).replace("&", "&&")
+            choices = menu.addMenu(full)
+            choices.addAction("Load").triggered.connect(
+                lambda _=False, e=entry: self._load_quick_roll(e)
+            )
+            choices.addAction("Roll now").triggered.connect(
+                lambda _=False, e=entry: self._apply_quick_roll(e)
+            )
+            choices.addAction("Remove").triggered.connect(
+                lambda _=False, e=entry: self._remove_quick_roll(e)
+            )
+
+    @staticmethod
+    def _quick_title(entry: dict) -> str:
+        name = str(entry.get("name") or PLAIN_CHIP)
+        modifier = _params_label(entry)
+        return name if entry.get("spec") and modifier in name.split() else f"{name} {modifier}"
 
     def _rebuild_quick_strip(self) -> None:
         """Render one chip per quick roll, and report that the strip changed.
@@ -563,11 +641,12 @@ class RollerQuickRollsMixin:
             item = self._quick_flow.takeAt(0)
             widget = item.widget() if item else None
             if widget is not None:
-                widget.deleteLater()
+                discard_widget(widget)
         for index, entry in enumerate(self._quick_rolls):
             self._quick_flow.addWidget(self._make_quick_chip(entry, index))
         # Nothing at all while empty: the empty history says how to fill it.
         self._quick_part.setVisible(bool(self._quick_rolls))
+        self._sync_quick_menu()
         # ...and in the compact shape the result moves under the die only while there
         # are pills beside it.
         self.sync_die_arrangement()
@@ -603,15 +682,15 @@ class RollerQuickRollsMixin:
         )
         layout = QHBoxLayout(chip)
         small = int(theme.metric("space.xs"))
-        side = int(theme.metric("space.sm"))
-        layout.setContentsMargins(side, small, side, small)
+        layout.setContentsMargins(0, small, 0, small)
         layout.setSpacing(small)
 
         caption = quick_label(entry)
-        roll_button = _QuickRollButton(caption, index)
+        roll_button = _QuickRollButton(caption, index, _params_label(entry))
         again = " Its action lines go back on the lane." if entry.get("spec") else ""
         # A recipe pill's caption is short (recipe_caption): the hover has it in full.
-        whole = str(entry["name"]) if entry.get("spec") and entry.get("name") else caption
+        whole = self._quick_title(entry)
+        roll_button.setAccessibleName(whole)
         roll_button.setToolTip(
             f"{whole}\n\nClick to roll it.{again} Drag to reorder; right-click to rename "
             "or remove."

@@ -5,7 +5,7 @@ Two kinds of change live here and they behave differently on purpose.
 *Picking* a preset is saved the instant it is picked, the way the old Theme menu
 did — "open Settings, click Slate Dark, close" stays a two-click operation.
 
-*Editing* one is a draft until Save. Every keystroke previews live, because the
+*Editing* one is a draft until Apply or OK. Every keystroke previews live, because the
 only honest way to show what ``radius.chip`` does is to wear it, but nothing
 reaches ``settings.json`` or the workspace until asked. Closing the window
 without saving takes the preview back down and leaves no trace.
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -72,6 +72,9 @@ class ThemePage(SettingsPage):
         self._preview_timer.timeout.connect(self._preview_now)
 
         column = QVBoxLayout(self)
+        label = QLabel("Active theme · changes immediately")
+        label.setStyleSheet(BOLD_STYLE)
+        column.addWidget(label)
         column.addLayout(self._build_picker())
         column.addWidget(self._build_header())
         column.addLayout(self._build_filter())
@@ -85,11 +88,9 @@ class ThemePage(SettingsPage):
 
     def _build_picker(self) -> QHBoxLayout:
         row = QHBoxLayout()
-        label = QLabel("Preset")
-        label.setStyleSheet(BOLD_STYLE)
-        row.addWidget(label)
 
         self._picker = QComboBox()
+        self._picker.setAccessibleName("Active theme · changes immediately")
         self._picker.currentIndexChanged.connect(self._on_preset_picked)
         guard_wheel(self._picker)
         row.addWidget(self._picker, stretch=1)
@@ -223,10 +224,13 @@ class ThemePage(SettingsPage):
         if self._loading:
             return
         theme_id = self._picker.currentData()
-        if not theme_id or theme_id == theme.active_theme().id:
+        current = self._editor.draft().id
+        if not theme_id or theme_id == current:
             return
         if self._dirty and not self._confirm_discard():
-            self._reload_presets()  # put the picker back where it was
+            # Reloading from disk here would discard the very edits the user kept.
+            with QSignalBlocker(self._picker):
+                self._picker.setCurrentIndex(self._picker.findData(current))
             return
         # Picking is a choice, not a draft: persist it the way the old menu did.
         theme.set_preview(None)
@@ -236,6 +240,8 @@ class ThemePage(SettingsPage):
 
     def _load_current(self) -> None:
         """Seed the form from whichever preset the picker now names."""
+        self._preview_timer.stop()
+        self._set_status("")
         theme_id = self._picker.currentData() or theme.active_theme().id
         preset = theme.available_themes()[theme_id]
         self._last_good = preset
@@ -274,7 +280,7 @@ class ThemePage(SettingsPage):
                 "Reverting brings the built-in one back."
             )
         else:
-            self._banner.setText("Your own theme. Edits preview live and are saved on Save.")
+            self._banner.setText("Your own theme. Edits preview live. Choose Apply or OK to save.")
 
     # -- editing ----------------------------------------------------------------
 
@@ -289,6 +295,9 @@ class ThemePage(SettingsPage):
             return
         self._dirty = True
         self._refresh_actions()
+        self._banner.setText(
+            "Unsaved preview · Cancel discards edits and keeps the selected theme."
+        )
         self._preview_timer.start()
 
     def _rename(self) -> None:
@@ -314,7 +323,7 @@ class ThemePage(SettingsPage):
             return
         self._last_good = draft
         self._applied = True
-        self._set_status("Previewing unsaved changes.")
+        self._set_status("Unsaved preview · Apply or OK saves your edits.")
 
     def _revert(self) -> None:
         """Throw the draft away and go back to what is on disk."""
@@ -347,6 +356,9 @@ class ThemePage(SettingsPage):
         self._editor.load(seed_styled_surfaces(self._editor.draft(), candidates[chosen]))
         self._dirty = True
         self._refresh_actions()
+        self._banner.setText(
+            "Unsaved preview · Cancel discards edits and keeps the selected theme."
+        )
         self._preview_timer.start()
 
     # -- creating and removing --------------------------------------------------

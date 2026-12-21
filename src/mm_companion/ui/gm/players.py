@@ -82,6 +82,7 @@ class GMPlayersMixin:
 
         for player_id in [p for p in self._cards if p not in seen]:
             self._drop_card(player_id)
+        self._cards_container.setVisible(bool(self._cards))
         self._no_players.setVisible(not self._cards)
         self._sync_card_widths()
         self._sync_scene_players(seen, connected)
@@ -359,4 +360,5 @@ class GMPlayersMixin:
         for player_id in list(self._cards):
             self._drop_card(player_id)
         self._snapshots.clear()
+        self._cards_container.hide()
         self._no_players.setVisible(True)

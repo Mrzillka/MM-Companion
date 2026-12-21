@@ -221,7 +221,7 @@ CLASSIC_METRICS = {
     "border.width": 1,
     "border.width.emphasis": 2,
     "border.width.accent-edge": 3,
-    "opacity.inactive": 0.5,
+    "opacity.inactive": 0.78,
     "canvas.hint.height": 120,
     "column.stat.spin": 80,
     "column.skill.name": 100,

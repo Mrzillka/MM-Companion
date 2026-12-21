@@ -4,6 +4,12 @@ Matters when touching conditions, damage, or the display overlay they drive.
 
 Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
 
+**Turn controls** · Both live sheets place `TurnControls` as one item in a
+wrapping header. It measures the two buttons together and switches to a
+Turn menu when the whole header is narrower than that pair. Opening the
+menu is inert. Each choice clicks the existing button, so there is one path
+for applying turn effects.
+
 - Conditions are a small state-tracker, not a build cost. `conditions.json` is the
   single consolidated catalog (short `tooltip` copy + `includes`/`supersedes` graph
   + `mechanisms`/`parameter`/`debilitates` and typed penalty/mod fields), documented
@@ -236,12 +242,12 @@ Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
   wire (`sanitize_spec` whitelists it, protocol v20). A posture applied twice counts
   once. `condition_attack_mods` still feeds the Conditions block's display.
 - **The sheet shows which numbers are borrowed** (combat maneuvers, phase 2). Every stat
-  a temporary condition moves gets a **dot** (`ui/stat_mark.py`): green when
-  `temporary_marks` says the temporaries leave it higher, red when lower, the sources in
-  its tooltip, sized by the `mark.size` token. Two forms. A table cell (the Resistances
+  a temporary condition moves gets a **triangle** (`ui/stat_mark.py`). It points up for an increase and down for a
+  decrease, using the tone from `temporary_marks` and the size from `mark.size`.
+  Its tooltip names the sources. Two forms. A table cell (the Resistances
   and Skills totals) is marked with `mark_item`, which writes `MARK_ROLE`, and
-  `StatMarkDelegate` (installed on the Total column) paints the dot in the cell's corner
-  *over* its contents, so a dot costs the column no width and moves no text; call it after
+  `StatMarkDelegate` (installed on the Total column) paints the mark in the cell's corner
+  *over* its contents, so a mark costs the column no width and moves no text; call it after
   whatever writes the cell's tooltip, since it appends to it. A label readout uses the
   `StatMark` widget, hidden-but-room-keeping (`retainSizeWhenHidden`): the simple sheet's
   stat boxes (the room mirrored on the left, so the number stays centred) and lines, and a
@@ -251,7 +257,7 @@ Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
   only, never in `to_dict`, and `compare=False`, so a spec rebuilt off the wire still
   equals the roll it was. `RollsFooter(marks=temporary_marks(...))` draws it; the cards
   are rebuilt on every condition change (`FACTS_CHANGED`), so a footer holds no empty
-  room for a dot. A skill row is marked by its own key first, then its skill's name.
+  room for a mark. A skill row is marked by its own key first, then its skill's name.
   **The overlay's colour follows its sign now:** `ConditionEffect.better` (a net rise
   with no halving and no lost trait) tints a total green rather than the penalty red
   every overlay used to be, so Defending's +2 Defense reads as the help it is.

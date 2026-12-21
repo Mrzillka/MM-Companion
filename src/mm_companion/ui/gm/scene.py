@@ -558,6 +558,9 @@ class GMSceneMixin:
         for name, npc in self._npc_state.items():
             if npc.card is not None:
                 npc.card.set_in_scene((SCENE_NPC, name) in on_board)
+                npc.card.set_scene_initiative(
+                    npc.initiative if (SCENE_NPC, name) in on_board else None
+                )
         for player_id, card in self._cards.items():
             card.set_scene_controls(not self._scene_auto_players)
             card.set_in_scene((SCENE_PLAYER, player_id) in on_board)

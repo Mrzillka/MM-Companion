@@ -50,6 +50,18 @@ def _settle(qapp: QApplication, widget, width: int = 380, height: int = 800) -> 
 # -- the preview ------------------------------------------------------------------------
 
 
+def test_prepared_check_names_target_and_waits_for_the_die(qapp, data):
+    section = _armed(data)
+    panel = section.panel
+    spec = RollSpec("Dodge save", dc=16, targets=("Scout",))
+    declared = []
+    assert panel.prepare_spec(spec, before=lambda check: declared.append(check) or False)
+    assert "Roll Dodge save · Scout" in panel._readout.text()
+    assert not declared
+    panel._start_roll()
+    assert declared == [spec]
+
+
 def test_the_readout_says_what_a_click_will_roll(qapp, data) -> None:
     section = _armed(data)
     panel = section.panel

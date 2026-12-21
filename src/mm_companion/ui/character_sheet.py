@@ -160,6 +160,7 @@ class CharacterSheet(QWidget):
         # whatever the registry declared `default_pinned` — the Dice block — and
         # collapses to a thin bar with one icon once the user unpins everything.
         self._board = PinnedBoard(self._scroll, self._canvas)
+        self._board.panel.allow_collapse = True
         self._canvas.set_pinned_board(self._board)
 
         layout = QVBoxLayout(self)
@@ -172,6 +173,15 @@ class CharacterSheet(QWidget):
         # _update_min_width), but it is still recomputed on every arrangement
         # change, since a preset switch can move the token it does depend on.
         self._canvas.arrangement_changed.connect(self._update_min_width)
+        portrait = self._sections_by_key.get("character_image")
+        if callable(getattr(portrait, "set_small_screen", None)):
+            self._canvas.arrangement_changed.connect(
+                lambda: portrait.set_small_screen(
+                    self._canvas.small_screen
+                    and not self._canvas.is_pinned("character_image")
+                    and self._canvas.block_window("character_image") is None
+                )
+            )
         self._update_min_width()
 
         self._wire_sections()
@@ -213,6 +223,8 @@ class CharacterSheet(QWidget):
                 }
         if "page" in model:
             model["page"] = lt.without_keys(model["page"], self._is_excluded)
+        if "regular_page" in model:
+            model["regular_page"] = lt.without_keys(model["regular_page"], self._is_excluded)
         region = model.get("region")
         if isinstance(region, dict) and "root" in region:
             model["region"] = dict(region, root=lt.without_keys(region["root"], self._is_excluded))

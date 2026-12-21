@@ -291,6 +291,8 @@ class TargetDropField(CardDropFlow):
         chip = QToolButton()
         chip.setText(f"{name}  ✕")
         chip.setToolTip(f"Take {name} back out")
+        chip.setAccessibleName(f"Remove {name}")
+        chip.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         chip.setCursor(Qt.CursorShape.PointingHandCursor)
         chip.clicked.connect(lambda _=False, r=ref: self.remove_ref(r))
         self._chips[ref] = chip
@@ -433,6 +435,16 @@ class ScenePicker(QGroupBox):
         self._destinations: list[tuple[str, Callable[[str], object], Callable[[str], bool]]] = []
         self._cards: dict = {}
         layout = QVBoxLayout(self)
+        self._choose = QComboBox()
+        self._choose.setAccessibleName("Scene creature")
+        self._choose.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._choose.currentIndexChanged.connect(self._sync_buttons)
+        self._actions = QHBoxLayout()
+        self._actions.addWidget(self._choose, 1)
+        self._assign = []
+        layout.addLayout(self._actions)
         self._hint = QLabel(PICKER_HINT)
         self._hint.setStyleSheet(muted_style(italic=True))
         self._hint.setWordWrap(True)
@@ -475,11 +487,32 @@ class ScenePicker(QGroupBox):
         label: str,
         add: Callable[[str], object],
         available: Callable[[str], bool] | None = None,
+        *,
+        action: str = "Include",
     ) -> None:
         """A box a card can go in: *label* is its right-click entry, *add* puts a ref in,
         and *available* says whether this ref may go there at all."""
         self._destinations.append((label, add, available or (lambda _ref: True)))
+        button = QPushButton(action)
+        button.setAutoDefault(False)
+        button.setToolTip(label)
+        button.clicked.connect(lambda: self._assign_current(label))
+        self._actions.addWidget(button)
+        self._assign.append(button)
         self._restate()
+
+    def _sync_buttons(self):
+        ref = self._choose.currentData()
+        for button, (_, _, available) in zip(self._assign, self._destinations, strict=True):
+            button.setEnabled(bool(ref and not self._locked and available(ref)))
+
+    def _assign_current(self, label):
+        ref = self._choose.currentData()
+        if ref and not self._locked and self._offers(ref):
+            for name, add in self.options(ref):
+                if name == label:
+                    add(ref)
+                    break
 
     def set_placed(self, refs) -> None:
         """Who is already in a box, and so is left out of the copy."""
@@ -543,6 +576,19 @@ class ScenePicker(QGroupBox):
                 shown += 1
             else:
                 card.hide()
+        previous = self._choose.currentData()
+        self._choose.blockSignals(True)
+        self._choose.clear()
+        for entry in self._entries:
+            ref = str(entry["ref"])
+            if self._offers(ref):
+                self._choose.addItem(entry.get("name") or ref, ref)
+        self._choose.setCurrentIndex(max(0, self._choose.findData(previous)))
+        self._choose.blockSignals(False)
+        self._choose.setVisible(shown > 0)
+        for button in self._assign:
+            button.setVisible(shown > 0)
+        self._sync_buttons()
         self._host.setVisible(shown > 0)
         self._hint.setVisible(shown > 0)
         self._empty.setText(PICKER_EMPTY if self._cards else PICKER_NOBODY)
@@ -871,6 +917,7 @@ class ActionWindow(QDialog):
         self._none_in.setVisible(not included)
         self._none_in.setText(NONE_IN if self._rows else "Nobody is on the scene.")
         self.picker.set_placed(row.party.ref for row in included)
+        self.picker.setTitle(f"Scene · {len(included)} selected")
         if self.isVisible():
             regrow(self)
 
@@ -1095,7 +1142,7 @@ class RollPromptDialog(QDialog):
         layout.addWidget(self._outcomes)
 
         buttons = QHBoxLayout()
-        later = QPushButton("Later")
+        later = QPushButton("Later · Keep in roll history")
         later.setToolTip("Close this — the request still waits in the history")
         later.clicked.connect(self.close)
         self._roll = QPushButton("🎲 Roll")

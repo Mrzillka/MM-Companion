@@ -169,15 +169,17 @@ The shape:
   field of its own and not `spec is None`: a **forced save** carries no spec
   either (the wielder never rolls their own target's save; it reaches the person
   who does as the attack's follow-up chip) but is perfectly well resolved.
-- **What a pin may *do* is the pin's answer.** A *derived* resistance (Defense —
-  `derived` in `resistances.json`) resolves with no spec, as does an **effect rank**
-  (`PIN_EFFECT`, `key` a power id and `index` which effect, or late-bound
-  `select="first_damage"`): both are read, never thrown, and the tile says so by
-  carrying no accent. The picker lists *every* power through it — each effect's rank
-  first, then whatever the power rolls — so a Flight with nothing to roll is still
-  pinnable. The NPC defaults are DEF, Toughness, Will, Fortitude, the first Damage's
-  rank and that power's attack; a workspace whose GM saved their own defaults keeps
-  them (Settings ▸ GM Mode ▸ Restore shipped, then *Apply to cards*).
+- A *derived* resistance (Defense) resolves without a roll. The power picker offers
+  each check the wielder makes, with the effect rank and any follow-up saves in the
+  tooltip. A standalone target save appears as its DC, and passive effects like Flight
+  still offer a rank pin. Saved effect rank pins can roll their effect's own check.
+  The NPC defaults are DEF, Toughness, Will, Fortitude and the first Damage attack.
+  The old default pair resolves to one attack pin when it is read from settings.
+  `power_roll_entries` associates each roll with its source effects, including every
+  member of a Linked check. First Damage follows its own effect, and both First
+  Damage and First Weapon prefer the attack over a prerequisite check. Only a
+  duplicate follow-up save is folded into the tooltip. A separate fixed DC stays
+  available when the first save depends on the roll result.
 - `ui/pin_panel.py` is the strip: **click loads** into the GM's roller and
   **double-click rolls** — the sheet's own bargain — plus drag to reorder and
   right-click to remove. A click is a release with *no* drag started and *no*
@@ -189,7 +191,9 @@ The shape:
   `ui/pin_picker.py` is the modeless browser the "+" opens; it unpins as well as
   pins, and its `set_pinned` is a no-op when it already agrees — without that
   guard the card's echo rebuilds the tree *during* a toggle, deleting the row
-  being restated. The chips sit in a `_ChipScroll` whose height is **set, never
+  being restated. Pickers and sheets address the current card by its stored key
+  because a board rebuild replaces the widgets. NPC reloads and player snapshots
+  refresh the open picker and its resolved pins. The chips sit in a `_ChipScroll` whose height is **set, never
   asked for** (`PinPanel._apply_cap` works it out from a real chip's height and
   `set_max_visible`; nothing caps it today — the NPC card that did is a grid now): a scroll area reports a
   size hint unrelated to its content *and* is elastic in a panel that ends with a

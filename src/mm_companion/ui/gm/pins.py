@@ -76,11 +76,46 @@ class GMPinsMixin:
         """
         self._pins[card_key] = list(refs) if isinstance(refs, list) else []
         self._persist_pins()
+        self._sync_pin_views(card_key)
+
+    def _pin_card(self, card_key: str):
+        kind, _, key = card_key.partition(":")
+        if kind == "npc":
+            entry = self._npc_state.get(key)
+            return entry.card if entry is not None else None
+        return self._cards.get(key)
+
+    def _sync_pin_views(self, card_key: str, character: Character | None = None) -> None:
+        """Restate the current pins, and the catalogue when the model changed."""
         picker = self._pin_pickers.get(card_key)
+        sheets = self._pin_sheets.get(card_key, ())
+        if picker is None and not sheets:
+            return
+        card = self._pin_card(card_key)
+        if card is None:
+            return
+        pinned = card.pins.resolved_refs()
         if picker is not None:
-            picker.set_pinned(self._pins[card_key])
-        for window in self._pin_sheets.get(card_key, ()):
-            window.sheet.set_pinned(self._pins[card_key])
+            if character is not None:
+                picker.set_character(character, pinned)
+            else:
+                picker.set_pinned(pinned)
+        for window in sheets:
+            window.sheet.set_pinned(pinned)
+
+    def _connect_pin_actions(self, source, card_key: str) -> None:
+        # A sheet or picker can outlive several NPC cards as the board rebuilds.
+        # Resolve the current panel at click time, never retain a discarded widget.
+        def change(ref: PinRef, add: bool) -> None:
+            card = self._pin_card(card_key)
+            if card is not None:
+                if add:
+                    card.pins.add_pin(ref)
+                else:
+                    card.pins.remove_ref(ref)
+
+        source.pinRequested.connect(lambda ref: change(ref, True))
+        source.unpinRequested.connect(lambda ref: change(ref, False))
 
     def _persist_pins(self) -> None:
         """Write every card's strip, **including the empty ones**.
@@ -117,11 +152,12 @@ class GMPinsMixin:
         if existing is not None:
             resurface(existing)
             return
-        picker = PinPickerDialog(character, self._data, card.pins.pins, self, title=title)
+        picker = PinPickerDialog(
+            character, self._data, card.pins.resolved_refs(), self, title=title
+        )
         picker.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        picker.pinRequested.connect(card.pins.add_pin)
-        picker.unpinRequested.connect(card.pins.remove_ref)
-        picker.destroyed.connect(lambda *_: self._pin_pickers.pop(card_key, None))
+        self._connect_pin_actions(picker, card_key)
+        picker.finished.connect(lambda *_: self._pin_pickers.pop(card_key, None))
         self._pin_pickers[card_key] = picker
         picker.show()
 
@@ -133,9 +169,8 @@ class GMPinsMixin:
         card never goes stale.
         """
         card_key = self._card_key(card)
-        window.pinRequested.connect(card.pins.add_pin)
-        window.unpinRequested.connect(card.pins.remove_ref)
-        window.sheet.set_pinned(card.pins.pins)
+        self._connect_pin_actions(window, card_key)
+        window.sheet.set_pinned(card.pins.resolved_refs())
         sheets = self._pin_sheets.setdefault(card_key, [])
         sheets.append(window)
         window.destroyed.connect(lambda *_: self._drop_pin_sheet(card_key, window))

@@ -552,6 +552,10 @@ class PinPanel(QWidget):
         """The strip's pins as currently resolved — what the chips are showing."""
         return resolve_pins(self._character, self._data, self._pins)
 
+    def resolved_refs(self) -> list[PinRef]:
+        """The concrete refs shown by the character's picker and sheet."""
+        return [chip.value.ref for chip in self._chips]
+
     def chip_texts(self) -> list[str]:
         """Every chip as one readable string, in order."""
         return [chip.text() for chip in self._chips]
@@ -649,7 +653,7 @@ class PinPanel(QWidget):
 
     def add_pin(self, ref: PinRef) -> bool:
         """Pin *ref*, unless the same one is already there. Returns whether it was."""
-        if ref in self._pins:
+        if ref in self._pins or ref in self.resolved_refs():
             return False
         self._pins.append(ref)
         self.refresh()
@@ -671,11 +675,10 @@ class PinPanel(QWidget):
         parameter they mean and have no idea where its chip ended up after the GM
         dragged things around.
         """
-        if ref not in self._pins:
+        refs = self._pins if ref in self._pins else self.resolved_refs()
+        if ref not in refs:
             return False
-        self._pins.remove(ref)
-        self.refresh()
-        self.pinsChanged.emit(self.pins)
+        self.remove_pin(refs.index(ref))
         return True
 
     def move_pin(self, from_index: int, to_index: int) -> None:

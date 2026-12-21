@@ -152,6 +152,7 @@ class GMPlayersMixin:
         card = self._cards.get(player_id)
         if card is not None:
             card.set_character(character)
+            self._sync_pin_views(_player_key(player_id), card.character)
         self._snapshots[player_id] = character
         # An Impress being set up reads this player's resist options off the same
         # snapshot, so a sheet that just changed must not leave it on stale numbers.

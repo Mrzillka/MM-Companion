@@ -41,7 +41,6 @@ from dataclasses import dataclass, replace
 
 from ..character import Character
 from ..data_loader import GameData
-from ..equipment import EquipmentItem
 from ..powers import Power, PowerEffectInstance
 from .attacks import targetable_attack
 from .derived import (
@@ -59,7 +58,6 @@ from .rolls import (
     KIND_ABILITY,
     KIND_INITIATIVE,
     KIND_POWER_CHECK,
-    KIND_POWER_SAVE,
     KIND_RESISTANCE,
     KIND_SKILL,
     RollSpec,
@@ -409,12 +407,41 @@ def _from_initiative(
     )
 
 
+def _attack_index(
+    entries: list[tuple[tuple[int, ...], RollSpec]], effect_index: int | None = None
+) -> int:
+    """Find the attack before falling back to an auto-hit save or another check.
+
+    Required checks can precede the attack and share its kind. A Linked attack
+    belongs to every member, even if a different effect heads the group.
+    """
+    save = check = -1
+    for i, (indices, spec) in enumerate(entries):
+        if effect_index is not None and effect_index not in indices:
+            continue
+        if targetable_attack(spec):
+            return i
+        if spec.rolled_by_target and save == -1:
+            save = i
+        elif spec.kind == KIND_POWER_CHECK and check == -1:
+            check = i
+    return save if save != -1 else check
+
+
 def _from_power(char: Character, game_data: GameData, ref: PinRef) -> PinnedValue:
-    located = _locate_power(char, game_data, ref)
-    if located is None:
-        return _missing(ref, pin_label(ref, game_data))
-    power, index = located
-    entries = power_roll_entries(power, char, game_data)
+    if ref.select == SELECT_FIRST_DAMAGE:
+        located = _locate_effect(char, ref)
+        if located is None:
+            return _missing(ref, pin_label(ref, game_data))
+        power, effect_index = located
+        entries = power_roll_entries(power, char, game_data)
+        index = _attack_index(entries, effect_index)
+    else:
+        power = next((p for p in leaf_powers(char.powers) if p.id == ref.key), None)
+        if power is None:
+            return _missing(ref, pin_label(ref, game_data))
+        index = ref.index
+        entries = power_roll_entries(power, char, game_data)
     if not 0 <= index < len(entries):
         return _missing(ref, power.name or "Power")
     return _power_roll_value(char, game_data, ref, power, index, entries[index])
@@ -505,93 +532,22 @@ def _from_equipment(char: Character, game_data: GameData, ref: PinRef) -> Pinned
     rearranging itself mid-fight. The numbers an item's rolls read do not depend on it.
     """
 
-    located = _locate_item(char, game_data, ref)
-    if located is None:
-        return _missing(ref, pin_label(ref, game_data))
-    item, build, index = located
-    # The *effective* build, so a rifle's pinned attack reads the +2 its laser sight
-    # lends it — the same number the card's dice footer shows.
-    return _from_build_roll(
-        char,
-        game_data,
-        ref,
-        build,
-        index,
-        key=item.id,
-        fallback="Equipment",
-    )
-
-
-def _locate_item(
-    char: Character, game_data: GameData, ref: PinRef
-) -> tuple[EquipmentItem, Power, int] | None:
-    """The item, its effective build and the roll index *ref* names.
-
-    The equipment twin of :func:`_locate_power`, and it returns the *item* alongside
-    the build because a resolved ref has to name the item — gear lives on
-    :attr:`~mm_companion.core.character.Character.equipment` and its build carries an
-    id nothing indexes by, so writing the build's id back would mint a chip that could
-    never be resolved again.
-    """
-
-    if ref.select == SELECT_FIRST_WEAPON:
-        return _first_weapon_roll(char, game_data)
-    item = next((i for i in char.equipment if i.id == ref.key), None)
-    if item is None:
-        return None
-    return item, item_effective_build(item, game_data), ref.index
-
-
-def _first_weapon_roll(
-    char: Character, game_data: GameData
-) -> tuple[EquipmentItem, Power, int] | None:
-    """The first item that rolls anything, and the roll its wielder makes with it.
-
-    The attack check where there is one, the forced save otherwise — the same order
-    :func:`_first_damage_roll` uses, and for the same reason: the check is the chip a
-    GM clicks when the mook swings, and an auto-hit weapon has none, where a difficulty
-    the GM can read beats a dash.
-
-    Every item, not only the worn ones, matching :func:`_from_equipment`. Gear that
-    rolls nothing is skipped rather than pinned blank — a crowbar is not what this
-    default was written to find.
-    """
-
+    first = ref.select == SELECT_FIRST_WEAPON
     for item in char.equipment:
+        if not first and item.id != ref.key:
+            continue
+        # Accessories can change the bonus. The ref itself names the item,
+        # since the effective build's id cannot locate it on the next refresh.
         build = item_effective_build(item, game_data)
-        specs = power_rolls(build, char, game_data)
-        index = next((i for i, s in enumerate(specs) if s.kind == KIND_POWER_CHECK), None)
-        if index is None:
-            index = next((i for i, s in enumerate(specs) if s.kind == KIND_POWER_SAVE), None)
-        if index is not None:
-            return item, build, index
-    return None
-
-
-def _from_build_roll(
-    char: Character,
-    game_data: GameData,
-    ref: PinRef,
-    build: Power,
-    index: int,
-    *,
-    key: str,
-    fallback: str,
-) -> PinnedValue:
-    """One entry of an assembled build's roll list, as a chip.
-
-    Shared by the power and equipment kinds, because an
-    :class:`~mm_companion.core.equipment.EquipmentItem` wraps a real :class:`Power` and
-    a pin reads its rolls through the very same :func:`power_rolls`. What differs is
-    where the build was found and — the reason *key* is a parameter rather than
-    ``build.id`` — what the resolved ref must name to find it again: an item is looked
-    up by its **own** id, and its build carries a different one that nothing indexes by.
-    """
-
-    specs = power_rolls(build, char, game_data)
-    if not 0 <= index < len(specs):
-        return _missing(ref, build.name or fallback)
-    return _build_roll_value(ref, build, index, specs[index], key=key, fallback=fallback)
+        entries = power_roll_entries(build, char, game_data)
+        index = _attack_index(entries) if first else ref.index
+        if 0 <= index < len(entries):
+            return _build_roll_value(
+                ref, build, index, entries[index][1], key=item.id, fallback="Equipment"
+            )
+        if not first:
+            return _missing(ref, build.name or "Equipment")
+    return _missing(ref, pin_label(ref, game_data))
 
 
 def _build_roll_value(
@@ -613,34 +569,6 @@ def _build_roll_value(
         spec=None if spec.rolled_by_target else spec,
         hint=_hint(build.name or fallback, spec),
     )
-
-
-def _locate_power(char: Character, game_data: GameData, ref: PinRef) -> tuple[Power, int] | None:
-    """The power and roll index *ref* names, resolving a late-bound ``select``."""
-    if ref.select == SELECT_FIRST_DAMAGE:
-        return _first_damage_roll(char, game_data)
-    power = next((p for p in leaf_powers(char.powers) if p.id == ref.key), None)
-    return None if power is None else (power, ref.index)
-
-
-def _first_damage_roll(char: Character, game_data: GameData) -> tuple[Power, int] | None:
-    """The first Damage power and the index of the roll its wielder makes.
-
-    The **attack check**, not the save it forces: this is the chip a GM clicks
-    when the mook swings, and the save is the target's to roll. An auto-hit
-    Damage (Perception range, say) has no check at all, and there the save is the
-    only thing left to show — better a difficulty the GM can read than a dash.
-    """
-    for power in leaf_powers(char.powers):
-        if not any(_is_damage(e) for e in power.effects):
-            continue
-        specs = power_rolls(power, char, game_data)
-        index = next((i for i, s in enumerate(specs) if s.kind == KIND_POWER_CHECK), None)
-        if index is None:
-            index = next((i for i, s in enumerate(specs) if s.kind == KIND_POWER_SAVE), None)
-        if index is not None:
-            return power, index
-    return None
 
 
 def _is_damage(effect: PowerEffectInstance) -> bool:
@@ -719,18 +647,21 @@ def available_pins(
     for power in leaf_powers(char.powers):
         entries = power_roll_entries(power, char, game_data)
         covered = {i for indices, _ in entries for i in indices}
-        provoked = {
-            i
+        # Only fold the very same save into its check. An opposed check can
+        # provoke a save against its result and still list a separate fixed DC.
+        provoked = [
+            (i, save)
             for indices, spec in entries
-            if any(save.rolled_by_target for save in spec.follow_ups())
+            for save in spec.follow_ups()
+            if save.rolled_by_target
             for i in indices
-        }
+        ]
         for index in range(len(power.effects)):
             if index not in covered:
                 powers.append(read(PinRef(PIN_EFFECT, power.id, index)))
         for index, entry in enumerate(entries):
             indices, spec = entry
-            if spec.rolled_by_target and provoked.intersection(indices):
+            if spec.rolled_by_target and any((i, spec) in provoked for i in indices):
                 continue
             ref = PinRef(PIN_POWER, power.id, index)
             powers.append(_power_roll_value(char, game_data, ref, power, index, entry))
@@ -743,8 +674,11 @@ def available_pins(
     equipment: list[PinnedValue] = []
     for item in char.equipment:
         build = item_effective_build(item, game_data)
-        for index in range(len(power_rolls(build, char, game_data))):
-            equipment.append(read(PinRef(PIN_EQUIPMENT, item.id, index)))
+        for index, spec in enumerate(power_rolls(build, char, game_data)):
+            ref = PinRef(PIN_EQUIPMENT, item.id, index)
+            equipment.append(
+                _build_roll_value(ref, build, index, spec, key=item.id, fallback="Equipment")
+            )
     if equipment:
         groups.append(PinGroup("Equipment", tuple(equipment)))
 

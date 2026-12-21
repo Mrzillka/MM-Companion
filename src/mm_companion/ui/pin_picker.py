@@ -176,6 +176,15 @@ class PinPickerDialog(QDialog):
 
     # -- pinning -------------------------------------------------------------
 
+    def set_character(self, character: Character, pinned: list[PinRef]) -> None:
+        """Follow a replacement NPC model or a fresh player snapshot."""
+        scroll = self._tree.verticalScrollBar()
+        position = scroll.value()
+        self._character = character
+        self._pinned = set(pinned)
+        self.reload()
+        scroll.setValue(position)
+
     def set_pinned(self, pinned: list[PinRef]) -> None:
         """Tell the dialog which refs are on the card now.
 
@@ -212,8 +221,16 @@ class PinPickerDialog(QDialog):
         if not isinstance(ref, PinRef):
             return
         menu = QMenu(self._tree)
-        menu.addAction(self.action_text(ref), lambda: self._toggle(item))
-        menu.exec(self._tree.viewport().mapToGlobal(pos))
+        action = menu.addAction(self.action_text(ref))
+        # A snapshot can replace the tree while the menu's event loop runs.
+        if menu.exec(self._tree.viewport().mapToGlobal(pos)) is action:
+            current = self._tree.itemAt(pos)
+            if (
+                current is not None
+                and current.data(0, PIN_ROLE) == ref
+                and self.action_text(ref) == action.text()
+            ):
+                self._toggle(current)
 
     def action_text(self, ref: PinRef) -> str:
         """What this row's menu offers — the flip side of where the pin already is."""

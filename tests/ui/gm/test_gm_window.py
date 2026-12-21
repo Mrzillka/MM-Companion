@@ -2519,6 +2519,52 @@ def test_a_power_picked_from_the_npc_card_rolls(qapp: QApplication, window: GMWi
     window._roller._finish_roll()
 
 
+def test_saved_rank_pin_and_picker_refer_to_the_same_attack(window: GMWindow):
+    name = quick_npc_file(window)
+    (card,) = npc_cards(window)
+    power = card.character.powers[0]
+    saved = PinRef("effect", power.id)
+    card.pins.set_pins([saved])
+    window._open_npc_pin_picker(name)
+    picker = window._pin_pickers["npc:" + name]
+    assert picker_row_action(picker, "Powers", "Damage") == "Unpin"
+    assert not card.pins.add_pin(PinRef("power", power.id))
+    assert card.pins.pins == [saved]
+    picker._toggle(picker_row(picker, "Powers", "Damage"))
+    assert not card.pins.pins
+    assert storage.load_settings()["gm_pins"]["npc:" + name] == []
+
+
+def test_open_pin_controls_follow_the_npc_after_a_board_rebuild(window: GMWindow):
+    name = quick_npc_file(window)
+    window._open_npc(name)
+    sheet_window = next(iter(window._npc_windows.values()))
+    window._open_npc_pin_picker(name)
+    picker = window._pin_pickers["npc:" + name]
+    picker._filter.setText("Damage")
+    window._refresh_npcs()
+    (card,) = npc_cards(window)
+    assert picker._filter.text() == "Damage"
+    picker._toggle(picker_row(picker, "Powers", "Damage"))
+    assert "Damage +6" not in card.pins.chip_texts()
+    assert picker_row_action(picker, "Powers", "Damage") == "Pin"
+    sheet_window.sheet.resistances.pinRequested.emit(PinRef("resistance", "DODGE"))
+    assert "Dodge 6" in card.pins.chip_texts()
+    assert picker_row_action(picker, "Resistances", "Dodge") == "Unpin"
+
+
+def test_an_open_player_picker_follows_a_replacement_snapshot(window: GMWindow):
+    window._show_roster(roster({"display_name": "Aria"}))
+    window._on_snapshot("p0", a_character())
+    window._open_player_pin_picker("p0")
+    picker = window._pin_pickers["player:p0"]
+    hero = quick_npc(load_game_data(), name="Hero", attack=6, effect=6, defence=6, toughness=6)
+    window._on_snapshot("p0", sanitize_snapshot(hero.to_dict()))
+    assert picker_rows(picker)["Powers"] == ["Damage", "Affliction"]
+    picker._toggle(picker_row(picker, "Powers", "Damage"))
+    assert "Damage +6" in window._cards["p0"].pins.chip_texts()
+
+
 def test_the_pickers_filter_matches_every_word(window: GMWindow) -> None:
     name = quick_npc_file(window)
     window._open_npc_pin_picker(name)

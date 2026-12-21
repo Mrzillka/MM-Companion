@@ -181,6 +181,10 @@ class GMNpcBoardMixin:
                 continue
             drawn.add(name)
             self._npc_flow.addWidget(self._build_npc_card(name))
+        for name in previous.keys() - self._npc_state.keys():
+            picker = self._pin_pickers.get(_npc_key(name))
+            if picker is not None:
+                picker.close()
         self._no_npcs.setVisible(not self._npc_state)
         self._sync_card_widths()
         self._refresh_collapse_all()
@@ -232,6 +236,7 @@ class GMNpcBoardMixin:
         card.aim_targets = lambda n=name: self._aim_targets_for(n)
         card.attackRequested.connect(self._aim_from_card)
         entry.card = card
+        self._sync_pin_views(_npc_key(name), entry.character)
         return card
 
     def _ordered_npcs(self) -> list[str]:

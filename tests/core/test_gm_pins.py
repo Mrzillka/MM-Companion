@@ -13,6 +13,7 @@ import pytest
 from mm_companion.core.character import Character
 from mm_companion.core.data_loader import GameData
 from mm_companion.core.npc import quick_npc
+from mm_companion.core.powers import ModifierSelection, Power, PowerEffectInstance
 from mm_companion.core.rules import (
     MISSING_VALUE,
     PIN_ABILITY,
@@ -33,6 +34,7 @@ from mm_companion.core.rules import (
     default_pins,
     parse_pins,
     pin_label,
+    power_rolls,
     resolve_pin,
     resolve_pins,
 )
@@ -155,6 +157,53 @@ def test_the_first_damage_default_finds_the_damage_power(goon: Character, data: 
     assert value.ref.select == ""
 
 
+def test_first_damage_skips_other_effects_and_prerequisite_checks(goon, data):
+    damage = PowerEffectInstance(
+        "damage",
+        rank=8,
+        flaws=[ModifierSelection("check_required", rank=3, config={"trait": "Acrobatics"})],
+    )
+    power = Power(name="Combo", effects=[PowerEffectInstance("affliction", rank=4), damage])
+    goon.powers = [power]
+    rolls = power_rolls(power, goon, data)
+    pin = resolve_pin(goon, data, PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE))
+    assert pin.spec == rolls[-2]
+    assert pin.spec.follow_up.dc == 18
+    assert pin.ref == PinRef(PIN_POWER, power.id, len(rolls) - 2)
+    assert "Damage rank 8" in pin.hint and "Affliction rank" not in pin.hint
+
+
+def test_auto_hit_damage_does_not_borrow_another_effects_attack(goon, data):
+    damage = PowerEffectInstance("damage", rank=8, extras=[ModifierSelection("perception_range")])
+    goon.powers = [Power(name="Combo", effects=[damage, PowerEffectInstance("affliction", rank=5)])]
+    pin = resolve_pin(goon, data, PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE))
+    assert pin.value == "DC 18"
+    assert pin.spec is None
+
+
+def test_linked_damage_uses_the_shared_check_and_lists_both_saves(goon, data):
+    power = Power(
+        name="Combo",
+        structure="linked",
+        effects=[PowerEffectInstance("affliction", rank=4), PowerEffectInstance("damage", rank=8)],
+    )
+    goon.powers = [power]
+    pin = resolve_pin(goon, data, PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE))
+    choices = next(g.values for g in available_pins(goon, data) if g.title == "Powers")
+    assert choices == (pin,)
+    assert "Damage rank 8" in pin.hint and "Affliction rank 4" in pin.hint
+    assert len(pin.spec.follow_ups()) == 2
+    assert all(save.label in pin.hint for save in pin.spec.follow_ups())
+
+
+def test_picker_keeps_the_fixed_save_when_the_follow_up_depends_on_the_result(goon, data):
+    goon.powers = [Power(name="Read", effects=[PowerEffectInstance("mind_reading", rank=8)])]
+    choices = next(g.values for g in available_pins(goon, data) if g.title == "Powers")
+    assert len(choices) == 2
+    assert choices[0].spec.follow_up.dc_from_total
+    assert choices[1].value == "DC 18" and choices[1].spec is None
+
+
 def test_the_first_damage_default_follows_the_powers_the_npc_actually_has(
     data: GameData,
 ) -> None:
@@ -194,6 +243,17 @@ def test_the_first_weapon_default_finds_the_gear_a_powerless_mook_fights_with(
     # and a build id is not something the resolver can look up a second time.
     assert value.ref.key == char.equipment[1].id
     assert value.ref.select == ""
+
+
+def test_first_weapon_does_not_load_a_prerequisite_in_place_of_the_attack(goon, data):
+    gun = build_item_from_entry(data.equipment_catalog()["assault_rifle"], data)
+    gun.build.effects[0].flaws.append(
+        ModifierSelection("check_required", rank=3, config={"trait": "Acrobatics"})
+    )
+    goon.equipment = [gun]
+    value = resolve_pin(goon, data, PinRef(PIN_EQUIPMENT, select=SELECT_FIRST_WEAPON))
+    assert value.ref == PinRef(PIN_EQUIPMENT, gun.id, 1)
+    assert value.spec is not None and value.spec.follow_up is not None
 
 
 def test_the_first_weapon_default_is_captioned_before_it_resolves(data: GameData) -> None:
@@ -476,8 +536,6 @@ def test_every_power_offers_its_rank_even_one_with_nothing_to_roll(
     goon: Character, data: GameData
 ) -> None:
     """A Flight or a Protection calls for no die, and is still a number a GM reads."""
-    from mm_companion.core.powers import Power, PowerEffectInstance
-
     goon.powers.append(Power(name="Flight", effects=[PowerEffectInstance("flight", rank=5)]))
 
     powers = {
@@ -491,8 +549,6 @@ def test_every_power_offers_its_rank_even_one_with_nothing_to_roll(
 def test_the_picker_keeps_a_standalone_save_and_a_passive_effect(
     goon: Character, data: GameData
 ) -> None:
-    from mm_companion.core.powers import ModifierSelection, Power, PowerEffectInstance
-
     goon.powers = [
         Power(
             name="Perception Blast",

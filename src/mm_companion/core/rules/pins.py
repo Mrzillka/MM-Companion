@@ -18,8 +18,8 @@ rather than ``resistance_total``, and so on down the table. That is what folds i
 the condition overlay for free — a Weakened creature's chip shows the number the
 GM should actually use, with the reason in its hint — while the build math stays
 condition-free as it should. It also means every chip carries a
-:class:`~mm_companion.core.rules.rolls.RollSpec`, so a click can put it straight
-into the roller.
+:class:`~mm_companion.core.rules.rolls.RollSpec` when it represents a check the
+wielder makes, so a click can put it straight into the roller.
 
 The two ends of the lifetime, and why they differ:
 
@@ -43,6 +43,7 @@ from ..character import Character
 from ..data_loader import GameData
 from ..equipment import EquipmentItem
 from ..powers import Power, PowerEffectInstance
+from .attacks import targetable_attack
 from .derived import (
     defense_class,
     defense_class_in_play,
@@ -64,6 +65,7 @@ from .rolls import (
     RollSpec,
     ability_roll,
     initiative_roll,
+    power_roll_entries,
     power_rolls,
     resistance_roll,
     skill_roll,
@@ -92,9 +94,8 @@ PIN_DEFENSE_CLASS = "defense_class"
 #: carries an id of its own that nothing else indexes by.
 PIN_EQUIPMENT = "equipment"
 #: One effect's **rank** — the Damage 10 a mook hits with, the Flight 6 it gets about
-#: on. Read, never rolled: a rank is a number a GM consults (what sets the save, how
-#: far it flies), and every power has one, which is what lets the picker list a
-#: creature's *every* power rather than only those that call for a die. ``key`` is
+#: on. Used for effects with no roll and for saved rank pins from older pickers.
+#: A saved rank pin can also load the effect's check, if it has one. ``key`` is
 #: the :attr:`~mm_companion.core.powers.Power.id` and ``index`` which of its effects.
 PIN_EFFECT = "effect"
 
@@ -413,11 +414,33 @@ def _from_power(char: Character, game_data: GameData, ref: PinRef) -> PinnedValu
     if located is None:
         return _missing(ref, pin_label(ref, game_data))
     power, index = located
-    return _from_build_roll(char, game_data, ref, power, index, key=power.id, fallback="Power")
+    entries = power_roll_entries(power, char, game_data)
+    if not 0 <= index < len(entries):
+        return _missing(ref, power.name or "Power")
+    return _power_roll_value(char, game_data, ref, power, index, entries[index])
+
+
+def _power_roll_value(
+    char: Character,
+    game_data: GameData,
+    ref: PinRef,
+    power: Power,
+    index: int,
+    entry: tuple[tuple[int, ...], RollSpec],
+) -> PinnedValue:
+    indices, spec = entry
+    value = _build_roll_value(ref, power, index, spec, key=power.id, fallback="Power")
+    details = [value.hint]
+    for i in indices:
+        effect = power.effects[i]
+        rank = effect_effective_rank(effect, game_data, char)
+        details.append(f"{_effect_name(effect, game_data)} rank {rank}")
+    details.extend(save.label for save in spec.follow_ups() if save.rolled_by_target)
+    return replace(value, hint="\n".join(details))
 
 
 def _from_effect(char: Character, game_data: GameData, ref: PinRef) -> PinnedValue:
-    """One effect's rank, as a read-only chip — "Damage rank 10"."""
+    """One effect's rank, with its own check when an older pin names a rollable effect."""
     located = _locate_effect(char, ref)
     if located is None:
         return _missing(ref, pin_label(ref, game_data))
@@ -425,11 +448,24 @@ def _from_effect(char: Character, game_data: GameData, ref: PinRef) -> PinnedVal
     effect = power.effects[index]
     rank = effect_effective_rank(effect, game_data, char)
     name = _effect_caption(power, effect, game_data)
+    resolved = replace(ref, key=power.id, index=index, select="")
+    checks = [
+        (roll_index, spec)
+        for roll_index, (indices, spec) in enumerate(power_roll_entries(power, char, game_data))
+        if index in indices and not spec.rolled_by_target
+    ]
+    hint = f"{name} — rank {rank}"
+    check = None
+    if checks:
+        roll_index, check = max(checks, key=lambda entry: targetable_attack(entry[1]))
+        resolved = PinRef(PIN_POWER, power.id, roll_index)
+        hint += f"\n{_hint(name, check)}"
     return PinnedValue(
-        ref=replace(ref, key=power.id, index=index, select=""),
+        ref=resolved,
         label=f"{name} rank",
         value=str(rank),
-        hint=f"{name} — rank {rank}",
+        spec=check,
+        hint=hint,
     )
 
 
@@ -555,19 +591,26 @@ def _from_build_roll(
     specs = power_rolls(build, char, game_data)
     if not 0 <= index < len(specs):
         return _missing(ref, build.name or fallback)
-    spec = specs[index]
+    return _build_roll_value(ref, build, index, specs[index], key=key, fallback=fallback)
+
+
+def _build_roll_value(
+    ref: PinRef, build: Power, index: int, spec: RollSpec, *, key: str, fallback: str
+) -> PinnedValue:
     # A save the target rolls is a *difficulty*, so it reads as one and carries no
     # spec: the wielder never makes their own target's save. It already reaches the
     # person who does as the follow-up chip on the attack's history card, so a
     # rollable chip here would throw a second, meaningless die. Exactly the rule a
     # power card's dice footer already follows — a 🎲 only on the lines the wielder
     # rolls — now on the card too. Anything the wielder *does* roll stays rollable.
-    resisted = spec.rolled_by_target and spec.dc is not None
+    reading = _signed(spec.modifier)
+    if spec.rolled_by_target:
+        reading = f"DC {spec.dc}" if spec.dc is not None else "Opposed"
     return PinnedValue(
         ref=replace(ref, key=key, index=index, select=""),
         label=_build_chip_label(build, spec, fallback),
-        value=f"DC {spec.dc}" if resisted else _signed(spec.modifier),
-        spec=None if resisted else spec,
+        value=reading,
+        spec=None if spec.rolled_by_target else spec,
         hint=_hint(build.name or fallback, spec),
     )
 
@@ -670,15 +713,27 @@ def available_pins(
     if skills:
         groups.append(PinGroup("Skills", skills))
 
-    # Every power, not only those that call for a die: each effect's rank first (the
-    # one thing every power has — a Flight with nothing to roll is still a number a
-    # GM reads), then whatever it rolls.
+    # Offer the wielder's rolls, plus standalone saves and ranks for passive effects.
+    # A check that provokes a save already carries its DC and rank in the pin's hint.
     powers: list[PinnedValue] = []
     for power in leaf_powers(char.powers):
+        entries = power_roll_entries(power, char, game_data)
+        covered = {i for indices, _ in entries for i in indices}
+        provoked = {
+            i
+            for indices, spec in entries
+            if any(save.rolled_by_target for save in spec.follow_ups())
+            for i in indices
+        }
         for index in range(len(power.effects)):
-            powers.append(read(PinRef(PIN_EFFECT, power.id, index)))
-        for index in range(len(power_rolls(power, char, game_data))):
-            powers.append(read(PinRef(PIN_POWER, power.id, index)))
+            if index not in covered:
+                powers.append(read(PinRef(PIN_EFFECT, power.id, index)))
+        for index, entry in enumerate(entries):
+            indices, spec = entry
+            if spec.rolled_by_target and provoked.intersection(indices):
+                continue
+            ref = PinRef(PIN_POWER, power.id, index)
+            powers.append(_power_roll_value(char, game_data, ref, power, index, entry))
     if powers:
         groups.append(PinGroup("Powers", tuple(powers)))
 
@@ -751,10 +806,7 @@ def default_pin_choices(game_data: GameData) -> list[PinGroup]:
     groups.append(
         PinGroup(
             "Powers",
-            (
-                choice(PinRef(PIN_EFFECT, select=SELECT_FIRST_DAMAGE)),
-                choice(PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE)),
-            ),
+            (choice(PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE)),),
         ),
     )
     groups.append(
@@ -844,8 +896,12 @@ def parse_pins(raw: object) -> list[PinRef]:
     """A stored list of pin dicts as refs, skipping anything unreadable."""
     if not isinstance(raw, list):
         return []
-    parsed = [PinRef.from_dict(entry) for entry in raw]
-    return [ref for ref in parsed if ref is not None]
+    refs = [ref for entry in raw if (ref := PinRef.from_dict(entry)) is not None]
+    # Older shipped defaults paired these two refs. One attack pin now covers both.
+    if PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE) in refs:
+        legacy_rank = PinRef(PIN_EFFECT, select=SELECT_FIRST_DAMAGE)
+        refs = [ref for ref in refs if ref != legacy_rank]
+    return refs
 
 
 def default_pins(kind: str, raw: object) -> list[PinRef]:

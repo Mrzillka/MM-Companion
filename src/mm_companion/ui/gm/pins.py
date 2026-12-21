@@ -77,10 +77,20 @@ class GMPinsMixin:
         self._pins[card_key] = list(refs) if isinstance(refs, list) else []
         self._persist_pins()
         picker = self._pin_pickers.get(card_key)
+        sheets = self._pin_sheets.get(card_key, ())
+        if picker is None and not sheets:
+            return
+        kind, _, key = card_key.partition(":")
+        if kind == "npc":
+            entry = self._npc_state.get(key)
+            card = entry.card if entry is not None else None
+        else:
+            card = self._cards.get(key)
+        pinned = card.pins.resolved_refs() if card is not None else self._pins[card_key]
         if picker is not None:
-            picker.set_pinned(self._pins[card_key])
-        for window in self._pin_sheets.get(card_key, ()):
-            window.sheet.set_pinned(self._pins[card_key])
+            picker.set_pinned(pinned)
+        for window in sheets:
+            window.sheet.set_pinned(pinned)
 
     def _persist_pins(self) -> None:
         """Write every card's strip, **including the empty ones**.
@@ -117,7 +127,9 @@ class GMPinsMixin:
         if existing is not None:
             resurface(existing)
             return
-        picker = PinPickerDialog(character, self._data, card.pins.pins, self, title=title)
+        picker = PinPickerDialog(
+            character, self._data, card.pins.resolved_refs(), self, title=title
+        )
         picker.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         picker.pinRequested.connect(card.pins.add_pin)
         picker.unpinRequested.connect(card.pins.remove_ref)
@@ -135,7 +147,7 @@ class GMPinsMixin:
         card_key = self._card_key(card)
         window.pinRequested.connect(card.pins.add_pin)
         window.unpinRequested.connect(card.pins.remove_ref)
-        window.sheet.set_pinned(card.pins.pins)
+        window.sheet.set_pinned(card.pins.resolved_refs())
         sheets = self._pin_sheets.setdefault(card_key, [])
         sheets.append(window)
         window.destroyed.connect(lambda *_: self._drop_pin_sheet(card_key, window))

@@ -2247,7 +2247,7 @@ def chip_index(card, caption: str) -> int:
 
 
 def test_a_new_npc_card_starts_with_the_default_strip(window: GMWindow) -> None:
-    """Its defences, then the first Damage power's rank and its attack roll."""
+    """Its defences, then the first Damage attack."""
     quick_npc_file(window)
     (card,) = npc_cards(window)
 
@@ -2256,7 +2256,6 @@ def test_a_new_npc_card_starts_with_the_default_strip(window: GMWindow) -> None:
         "Toughness 6",
         "Will 0",
         "Fortitude 0",
-        "Damage rank 6",
         "Damage +6",
     ]
 
@@ -2369,7 +2368,6 @@ def test_a_strip_can_be_reordered_and_the_order_persists(window: GMWindow) -> No
         "resistance",
         "resistance",
         "resistance",
-        "effect",
     ]
     # And it survives the wholesale card rebuild every cast change does.
     window._refresh_npcs()
@@ -2386,10 +2384,9 @@ def test_a_chip_can_be_removed(window: GMWindow) -> None:
         "DEF 6",
         "Toughness 6",
         "Fortitude 0",
-        "Damage rank 6",
         "Damage +6",
     ]
-    assert len(storage.load_settings()["gm_pins"]["npc:" + name]) == 5
+    assert len(storage.load_settings()["gm_pins"]["npc:" + name]) == 4
 
 
 def test_a_strip_the_gm_emptied_stays_empty(window: GMWindow) -> None:
@@ -2441,10 +2438,9 @@ def test_applying_the_defaults_reseeds_a_card_the_gm_had_tailored(window: GMWind
         "Toughness 6",
         "Will 0",
         "Fortitude 0",
-        "Damage rank 6",
         "Damage +6",
     ]
-    assert len(storage.load_settings()["gm_pins"]["npc:" + name]) == 6
+    assert len(storage.load_settings()["gm_pins"]["npc:" + name]) == 5
 
 
 def test_reseeding_restates_an_open_picker(window: GMWindow) -> None:
@@ -2500,16 +2496,27 @@ def picker_rows(picker) -> dict[str, list[str]]:
     }
 
 
-def test_the_picker_offers_this_npcs_own_powers(window: GMWindow) -> None:
+def test_a_power_picked_from_the_npc_card_rolls(qapp: QApplication, window: GMWindow) -> None:
+    from tests.ui.helpers import real_double_click
+
     name = quick_npc_file(window)
+    (card,) = npc_cards(window)
     window._open_npc_pin_picker(name)
     picker = window._pin_pickers["npc:" + name]
 
-    groups = picker_rows(picker)
-
-    assert "Damage" in groups["Powers"]
-    assert "Affliction" in groups["Powers"]
+    assert picker_rows(picker)["Powers"] == ["Damage", "Affliction"]
+    assert picker_row_action(picker, "Powers", "Damage") == "Unpin"
+    picker._toggle(picker_row(picker, "Powers", "Affliction"))
     picker.close()
+
+    chip = card.pins._chips[chip_index(card, "Affliction")]
+    real_double_click(qapp, chip)
+
+    assert window._roller._rolling
+    spec = window._roller._spec
+    assert spec is not None and spec.modifier == 6
+    assert spec.follow_up is not None and spec.follow_up.dc == 16
+    window._roller._finish_roll()
 
 
 def test_the_pickers_filter_matches_every_word(window: GMWindow) -> None:
@@ -2583,7 +2590,7 @@ def test_a_pin_to_a_power_the_npc_lost_still_shows_and_can_be_taken_off(
     index = chip_index(card, "First Damage")
     assert card.pins.chip_texts()[index].endswith("—")
     card.pins.remove_pin(index)
-    assert len(card.pins.chip_texts()) == 5
+    assert len(card.pins.chip_texts()) == 4
 
 
 def test_pinning_from_an_npcs_own_sheet_lands_on_its_card(window: GMWindow) -> None:
@@ -2650,7 +2657,6 @@ def test_a_card_on_an_older_workspace_still_gets_its_default_strip(
         "Toughness 6",
         "Will 0",
         "Fortitude 0",
-        "Damage rank 6",
         "Damage +6",
     ]
 

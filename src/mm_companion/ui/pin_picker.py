@@ -148,9 +148,7 @@ class PinPickerDialog(QDialog):
         return available_pins(self._character, self._data, with_conditions=False)
 
     def _row(self, value: PinnedValue) -> QTreeWidgetItem:
-        """One pinnable value. Its roll's prose goes in the tooltip, which is how
-        a power's two rows — an attack and the save it forces, both captioned with
-        the power's name — say which is which."""
+        """One pinnable value, with the full roll details in its tooltip."""
         item = QTreeWidgetItem([value.label, value.value])
         item.setData(0, PIN_ROLE, value.ref)
         item.setData(0, LABEL_ROLE, value.label)

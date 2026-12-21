@@ -169,15 +169,12 @@ The shape:
   field of its own and not `spec is None`: a **forced save** carries no spec
   either (the wielder never rolls their own target's save; it reaches the person
   who does as the attack's follow-up chip) but is perfectly well resolved.
-- **What a pin may *do* is the pin's answer.** A *derived* resistance (Defense —
-  `derived` in `resistances.json`) resolves with no spec, as does an **effect rank**
-  (`PIN_EFFECT`, `key` a power id and `index` which effect, or late-bound
-  `select="first_damage"`): both are read, never thrown, and the tile says so by
-  carrying no accent. The picker lists *every* power through it — each effect's rank
-  first, then whatever the power rolls — so a Flight with nothing to roll is still
-  pinnable. The NPC defaults are DEF, Toughness, Will, Fortitude, the first Damage's
-  rank and that power's attack; a workspace whose GM saved their own defaults keeps
-  them (Settings ▸ GM Mode ▸ Restore shipped, then *Apply to cards*).
+- A *derived* resistance (Defense) resolves without a roll. The power picker offers
+  each check the wielder makes, with the effect rank and any follow-up saves in the
+  tooltip. A standalone target save appears as its DC, and passive effects like Flight
+  still offer a rank pin. Saved effect rank pins can roll their effect's own check.
+  The NPC defaults are DEF, Toughness, Will, Fortitude and the first Damage attack.
+  The old default pair resolves to one attack pin when it is read from settings.
 - `ui/pin_panel.py` is the strip: **click loads** into the GM's roller and
   **double-click rolls** — the sheet's own bargain — plus drag to reorder and
   right-click to remove. A click is a release with *no* drag started and *no*

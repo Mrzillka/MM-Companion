@@ -224,8 +224,7 @@ def test_the_first_weapon_default_reads_what_is_fitted_to_the_weapon(data: GameD
     assert resolve_pin(char, data, ref).value != bare
 
 
-def test_the_npc_defaults_are_the_six_a_gm_asked_for(goon: Character, data: GameData) -> None:
-    """Its defences, then the rank of its Damage (read) and that Damage's attack."""
+def test_npc_defaults_include_one_damage_pin(goon: Character, data: GameData) -> None:
     refs = default_pins("npc", DEFAULT_SETTINGS["gm_default_pins"])
     values = resolve_pins(goon, data, refs)
 
@@ -234,11 +233,9 @@ def test_the_npc_defaults_are_the_six_a_gm_asked_for(goon: Character, data: Game
         ("Toughness", "6"),
         ("Will", "0"),
         ("Fortitude", "0"),
-        ("Damage rank", "6"),
         ("Damage", "+6"),
     ]
-    # Defense and the effect rank are read, never rolled; the saves and the attack are.
-    assert [v.spec is not None for v in values] == [False, True, True, True, False, True]
+    assert [v.spec is not None for v in values] == [False, True, True, True, True]
 
 
 def test_the_player_defaults_are_the_three_a_gm_asked_for(data: GameData) -> None:
@@ -388,7 +385,7 @@ def test_a_pin_is_captioned_the_same_whether_or_not_it_resolves(data: GameData) 
 # -- the picker's content -----------------------------------------------------
 
 
-def test_available_pins_covers_every_trait_and_every_power_roll(
+def test_available_pins_offers_one_rollable_row_per_quick_npc_power(
     goon: Character, data: GameData
 ) -> None:
     groups = {g.title: g.values for g in available_pins(goon, data)}
@@ -396,14 +393,11 @@ def test_available_pins_covers_every_trait_and_every_power_roll(
     assert set(groups) == {"Abilities", "Resistances", "Derived", "Skills", "Powers"}
     assert len(groups["Abilities"]) == len(data.abilities)
     assert len(groups["Resistances"]) == len(data.resistances)
-    # A quick NPC has a Damage and an Affliction: each its rank, an attack and a save.
-    assert len(groups["Powers"]) == 6
-    assert {v.label for v in groups["Powers"]} == {
-        "Damage",
-        "Damage rank",
-        "Affliction",
-        "Affliction rank",
-    }
+    assert [v.label for v in groups["Powers"]] == ["Damage", "Affliction"]
+    for value in groups["Powers"]:
+        assert value.spec is not None and value.spec.modifier == 6
+        assert value.spec.follow_up is not None and value.spec.follow_up.dc == 16
+        assert f"{value.label} rank 6" in value.hint
     assert [v.label for v in groups["Derived"]] == ["Initiative", "DEF DC"]
 
 
@@ -494,16 +488,48 @@ def test_every_power_offers_its_rank_even_one_with_nothing_to_roll(
     assert powers["Flight rank"].spec is None
 
 
-def test_an_effect_pin_resolves_to_the_effects_rank_and_never_rolls(
+def test_the_picker_keeps_a_standalone_save_and_a_passive_effect(
+    goon: Character, data: GameData
+) -> None:
+    from mm_companion.core.powers import ModifierSelection, Power, PowerEffectInstance
+
+    goon.powers = [
+        Power(
+            name="Perception Blast",
+            effects=[
+                PowerEffectInstance(
+                    "damage", rank=8, extras=[ModifierSelection("perception_range")]
+                ),
+                PowerEffectInstance("flight", rank=5),
+            ],
+        )
+    ]
+
+    powers = next(group.values for group in available_pins(goon, data) if group.title == "Powers")
+
+    assert [(pin.label, pin.value, pin.spec) for pin in powers] == [
+        ("Perception Blast: Flight rank", "5", None),
+        ("Perception Blast: Damage", "DC 18", None),
+    ]
+
+
+def test_a_saved_damage_rank_pin_shows_the_rank_and_rolls_the_attack(
     goon: Character, data: GameData
 ) -> None:
     from mm_companion.core.rules import PIN_EFFECT, SELECT_FIRST_DAMAGE
 
     value = resolve_pin(goon, data, PinRef(PIN_EFFECT, select=SELECT_FIRST_DAMAGE))
 
-    assert (value.label, value.value, value.spec) == ("Damage rank", "6", None)
+    assert (value.label, value.value) == ("Damage rank", "6")
+    assert value.spec == resolve_pin(goon, data, PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE)).spec
+    assert value.spec is not None
     # Resolved to the power it found, so the chip keeps naming it after an edit.
     assert value.ref.key == goon.powers[0].id and value.ref.select == ""
+
+    rank = PinRef(PIN_EFFECT, select=SELECT_FIRST_DAMAGE)
+    attack = PinRef(PIN_POWER, select=SELECT_FIRST_DAMAGE)
+    assert parse_pins([rank.to_dict(), attack.to_dict()]) == [attack]
+    assert parse_pins([rank.to_dict()]) == [rank]
 
 
 def test_defence_is_read_and_never_rolled(goon: Character, data: GameData) -> None:

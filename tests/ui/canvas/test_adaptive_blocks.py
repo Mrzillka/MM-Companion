@@ -313,13 +313,8 @@ def test_a_squeezed_skills_panel_keeps_the_skill_and_its_total(squeezed, qapp) -
         assert not table.isColumnHidden(column), "a load-bearing column was hidden"
 
 
-def test_a_squeezed_advantages_panel_keeps_its_description(squeezed, qapp) -> None:
-    """The Type goes; the prose stays and *wraps*.
-
-    A column of prose has a way of getting narrower that a one-word category does
-    not, so losing the description outright skipped the very adaptation it was
-    best placed to make. Lose the Type, then break the lines, then crop.
-    """
+def test_a_squeezed_advantages_panel_moves_the_description_below(squeezed, qapp) -> None:
+    """Keep the prose readable even when its own column would be a few letters wide."""
     from mm_companion.core.character import AdvantageSelection
 
     squeezed.character.advantages.extend(
@@ -332,8 +327,13 @@ def test_a_squeezed_advantages_panel_keeps_its_description(squeezed, qapp) -> No
 
     _narrow_to(squeezed, qapp, 420)
 
-    assert table.shed_columns() == (1,)
-    assert not table.isColumnHidden(2), "the prose column was dropped rather than wrapped"
+    assert table.isColumnHidden(1) and table.isColumnHidden(2)
+    table.selectRow(0)
+    assert squeezed.advantages._details.isVisible()
+    assert table.item(0, 2).text() in squeezed.advantages._details.text()
+    _narrow_to(squeezed, qapp, 1200)
+    assert not table.isColumnHidden(2)
+    assert squeezed.advantages._details.isHidden()
 
 
 def test_a_flow_block_reports_a_floor_it_can_reach_not_one_it_reads_well_at(squeezed, qapp) -> None:

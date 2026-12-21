@@ -104,6 +104,13 @@ def _on_screen(qapp: QApplication, win) -> None:
 # -- borrowing the roller ----------------------------------------------------
 
 
+def test_an_oversized_mini_window_keeps_its_resize_grip_on_screen(window: MainWindow):
+    bounds = window.screen().availableGeometry()
+    remembered = {"width": bounds.width() * 2, "height": bounds.height() * 2}
+    target = window._compact._compact_target(remembered, None)
+    assert bounds.contains(target)
+
+
 def test_entering_compact_moves_the_roller_into_the_mini_page(window: MainWindow) -> None:
     panel = window.sheet.dice.panel
     history = window.sheet.dice.view._history_part

@@ -290,6 +290,9 @@ Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
   a stat box, a list line; a power card and a small box move whole to the next page if
   they fit on one; a box's heading is never the last thing on a page. Only a page that
   would be left less than `MIN_FILL` full, or a single thing taller than a page, is cut.
+- Preview marks a last page under one quarter full when there are two or more
+  pages. `PrintResult.sparse_last_page` uses the actual page bands. It leaves the
+  page breaks, text size and exported content unchanged.
 
 ## Initiative is dressed as a roll
 
@@ -305,7 +308,7 @@ single number. An ability box needs neither: it is self-evidently a check.
 An advantage spent per adventure (Luck, Determination…) carries the same `UsePips` on
 its line as on the edit sheet's Advantages block, and a click goes through
 `AdvantagesSection.set_advantage_used` — see [the table blocks](table-blocks.md). On
-paper the dots are drawn but are not a control.
+paper the print copy shows the counts as plain text.
 
 ## Tests
 

@@ -22,6 +22,30 @@ def test_new_window_starts_clean(qapp: QApplication) -> None:
     assert "*" not in win.windowTitle()
 
 
+def test_fresh_narrow_window_offers_a_reversible_preview(qapp: QApplication) -> None:
+    win = MainWindow(locked=False)
+    win.resize(800, 580)
+    win.show()
+    for _ in range(6):
+        qapp.processEvents()
+    assert win._small_offer.isVisible()
+    assert not win._small_action.isChecked()
+    win._small_offer.trigger()
+    assert win._small_action.isChecked() and win.sheet.canvas.small_screen
+    assert win._small_offer.text() == "Previous layout"
+    win._small_offer.trigger()
+    assert not win.sheet.canvas.small_screen
+    assert not win._dirty
+    win.close()
+    restored = MainWindow(locked=False)
+    restored.show()
+    for _ in range(6):
+        qapp.processEvents()
+    assert not restored._small_offer.isVisible()
+    assert restored._small_action.isEnabled()
+    restored.close()
+
+
 def test_editing_marks_dirty_and_flags_the_title(qapp: QApplication) -> None:
     win = MainWindow(locked=False)
     win._sheet.base_info._profile_fields["hero_name"].setText("Ghost")

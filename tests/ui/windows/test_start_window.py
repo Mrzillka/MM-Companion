@@ -41,8 +41,6 @@ def test_start_window_shows_the_action_buttons(qapp: QApplication) -> None:
         "Manage Mods",
         "Settings",
         "Exit",
-        # The empty library's own way forward.
-        "Create your first character",
     }
 
 
@@ -54,11 +52,7 @@ def test_empty_store_shows_the_empty_state(qapp: QApplication) -> None:
 
 def test_the_empty_state_offers_to_create_a_character(qapp: QApplication) -> None:
     window = StartWindow()
-    (button,) = [
-        b
-        for b in window._empty_state.findChildren(QPushButton)
-        if b.text() == "Create your first character"
-    ]
+    (button,) = [b for b in window.findChildren(QPushButton) if b.text().startswith("Create")]
     button.click()
     try:
         assert len(window._child_windows) == 1
@@ -217,3 +211,21 @@ def test_the_library_survives_a_round_trip_through_the_empty_state(
     assert [c._summary.name for c in cards] == ["Kestrel"]
     assert shiboken6.Shiboken.isValid(window._empty_state)
     window.close()
+
+
+def test_launcher_searches_both_names_and_opens_from_compact_list(qapp, monkeypatch):
+    hero = Character.new_default(load_game_data())
+    hero.profile.update(hero_name="Speedster", character_name="Ari Wolfe")
+    library.save_character(hero)
+    window = StartWindow()
+    opened = []
+    monkeypatch.setattr(window, "_open_summary", opened.append)
+    window._view_mode.setCurrentIndex(1)
+    window._order.setCurrentIndex(1)
+    window._search.setText("ari speed")
+    assert window._list.count() == 1
+    window._search.returnPressed.emit()
+    assert opened[0].name == "Speedster"
+    window._search.setText("nobody")
+    window._search.returnPressed.emit()
+    assert len(opened) == 1 and window._list.count() == 0

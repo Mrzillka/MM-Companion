@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, QTimer
 
+from mm_companion.core import storage
 from mm_companion.core.character import Character, ShakeOff
 from mm_companion.core.rules import RollSpec
 from mm_companion.core.session import client as session_client
@@ -268,7 +269,8 @@ class ActionPromptReceiver(QObject):
             if text:
                 notify_window(self._window, text, theme.color("tint.worse"))
             return
-        if kind != KIND_ROLL_ASK:
+        # Only the reminder is optional. The shared history owns the request.
+        if kind != KIND_ROLL_ASK or not storage.roll_notifications():
             return
         spec = RollSpec.from_dict(payload.get("spec"))
         if spec is None:

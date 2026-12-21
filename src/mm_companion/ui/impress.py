@@ -564,6 +564,10 @@ class ImpressDialog(QDialog):
         self._total = QLabel()
         self._total.setWordWrap(True)
         outer.addWidget(self._total)
+        self._instructions = QLabel()
+        self._instructions.setWordWrap(True)
+        outer.addWidget(self._instructions)
+        self._instructions.setVisible(self._online)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self._ok = QPushButton("Send to GM" if self._online else "Roll")
@@ -667,6 +671,18 @@ class ImpressDialog(QDialog):
         if self._online and self.mode() == MODE_RESOLVE and count == 0:
             ready = False
         self._ok.setEnabled(ready)
+        if self._online:
+            if not ready:
+                instruction = (
+                    "Choose a target to send."
+                    if impression and skill
+                    else "Choose an impression and skill."
+                )
+            elif self.mode() == MODE_REQUEST:
+                instruction = "Each target rolls their own resistance."
+            else:
+                instruction = "The GM handles NPCs. Players roll their own resistance."
+            self._instructions.setText(f"{count} selected · {instruction}")
         if skill is None:
             self._total.setText("No interaction skill to impress with.")
             return

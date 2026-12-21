@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QInputDialog
 
 from mm_companion.core.character import Character
 from mm_companion.core.data_loader import load_game_data
@@ -356,6 +356,37 @@ def test_the_group_header_spans_every_column(qapp: QApplication) -> None:
     assert table.columnSpan(row, S_COL_NAME) == len(S_HEADERS)
     # The Ability column is back to the width of a three-letter code.
     assert table.columnWidth(S_COL_ABILITY) < 2 * section._ability_col_width()
+
+
+@pytest.mark.parametrize("width", [240, 300])
+def test_narrow_focus_menu_keeps_the_qualified_roll_and_selection(qapp, monkeypatch, width):
+    section = _shown(_section(), width)
+    skill = "Close Combat"
+    table, row = _row_for(section, SkillRowKey("skill", skill))
+    header = table.cellWidget(row, S_COL_NAME)
+    assert header._more.isVisible()
+    assert header._name.width() >= header._name.fontMetrics().horizontalAdvance(skill)
+    actions = header._more.menu().actions()
+    assert [a.text() for a in actions] == ["Add focus…", "Add specialization…"]
+    focus = "Particularly long focus name"
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a: (focus, True))
+    actions[0].trigger()
+    _shown(section, width)
+    key = SkillRowKey("focus", skill, focus, f"{skill}::{focus}")
+    table, row = _row_for(section, key)
+    assert table.item(row, S_COL_TOTAL).data(ROLL_ROLE) == (key.row_id, f"{skill}: {focus}")
+    assert table.item(row, S_COL_NAME).text().strip() == focus
+    table.setCurrentCell(row, S_COL_TOTAL)
+    _shown(section, 1500)
+    table, row = _row_for(section, key)
+    assert table.currentRow() == row
+    assert not table.isColumnHidden(S_COL_TOTAL)
+    _shown(section, width)
+    table, row = _row_for(section, key)
+    assert table.currentRow() == row
+    section.set_locked(True)
+    table, row = _row_for(section, SkillRowKey("skill", skill))
+    assert table.cellWidget(row, S_COL_NAME) is None
 
 
 @pytest.mark.parametrize("width", [700, 1000, 1100, 1300, 1500])

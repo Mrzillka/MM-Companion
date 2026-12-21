@@ -48,9 +48,7 @@ from mm_companion.ui.widgets import (
 )
 
 #: What the private history says before there is anything in it — and how to keep a roll.
-LOCAL_EMPTY_TEXT = (
-    "No rolls yet. Click the die, or a trait on the sheet. ☆ on a roll keeps it as a quick " "roll."
-)
+LOCAL_EMPTY_TEXT = "No rolls yet. Choose a trait or roll the die."
 
 
 def local_record(

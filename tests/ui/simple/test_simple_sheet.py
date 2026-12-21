@@ -106,6 +106,36 @@ def test_every_block_is_on_the_standard_sheet(qapp, data) -> None:
     assert not sheet.block_frame("scene").is_lent()
 
 
+def test_narrow_conditions_keep_damage_and_turn_controls_separate(qapp, data):
+    from mm_companion.ui.sections.conditions import ConditionsSection
+    from mm_companion.ui.simple.registry import SimpleContext
+
+    char = Character.new_default(data)
+    section = ConditionsSection(data, char)
+    view = ConditionsView(SimpleContext(data, char, section))
+    view.resize(200, 300)
+    view.show()
+    _settle(qapp)
+    assert view.width() == 200
+    assert view.damage.width() >= view.damage.sizeHint().width()
+    assert view.turns.y() > view.damage.y()
+    assert view._top.rect().contains(view.turns.geometry())
+    assert view.start_button.isVisible() and view.end_button.isVisible()
+    view.resize(125, 300)
+    _settle(qapp)
+    assert view.turns.more.isVisible()
+    assert not view.start_button.isVisible() and not view.end_button.isVisible()
+
+
+def test_resistance_captions_fit_their_stat_boxes(qapp, data):
+    from mm_companion.ui.simple.views import ResistancesView
+
+    sheet = _simple(qapp, data)
+    view = sheet.simple_sheet.findChild(ResistancesView)
+    for box in view.boxes.values():
+        assert box._caption.width() >= box._caption.sizeHint().width(), box.caption()
+
+
 def test_a_loaded_portrait_is_on_the_sheet(qapp, data, tmp_path) -> None:
     from PySide6.QtGui import QColor, QPixmap
 
@@ -491,6 +521,20 @@ def test_printing_leaves_the_sheet_alone(qapp, data, tmp_path) -> None:
     assert sheet.powers.width() == width
 
 
+def test_the_print_copy_has_no_live_buttons(qapp, data):
+    from PySide6.QtWidgets import QAbstractButton
+
+    document = PrintDocument(CharacterSheet(data, _hero(data)))
+    try:
+        document.lay_out()
+        assert not any(
+            button.isVisibleTo(document.root)
+            for button in document.root.findChildren(QAbstractButton)
+        )
+    finally:
+        document.close()
+
+
 def test_the_print_leaves_out_the_roller(qapp, data) -> None:
     sheet = CharacterSheet(data, _hero(data))
     document = PrintDocument(sheet)
@@ -529,6 +573,22 @@ def test_the_print_is_black_on_white_whatever_the_theme(qapp, data, dark) -> Non
         terms = [t for t in document.root.findChildren(TermLabel) if t.isVisibleTo(document.root)]
         assert terms
         assert all(t.palette().color(QPalette.ColorRole.WindowText).alphaF() < 1 for t in terms)
+    finally:
+        document.close()
+
+
+def test_bottom_margin_alone_does_not_print_an_extra_page(qapp, data) -> None:
+    document = PrintDocument(CharacterSheet(data, _hero(data)))
+    try:
+        height = document.lay_out()
+        bottom = max(
+            box.mapTo(document.page, QPoint()).y() + box.height()
+            for box in document.boxes.values()
+            if box.isVisibleTo(document.page)
+        )
+        assert bottom < height
+        assert len(document.page_breaks(bottom)) == 1
+        assert len(document.page_breaks(bottom - 1)) > 1
     finally:
         document.close()
 

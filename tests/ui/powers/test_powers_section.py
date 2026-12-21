@@ -384,11 +384,11 @@ def test_flipping_a_card_eases_between_the_two_looks(qapp: QApplication) -> None
     ease.setCurrentTime(200)
     # Genuinely part-way: dimmer than live, not yet as dim as off.
     assert 0.0 < card.off_progress() < 1.0
-    assert 0.5 < card.graphicsEffect().opacity() < 1.0
+    assert theme.metric("opacity.inactive") < card.graphicsEffect().opacity() < 1.0
 
     ease.setCurrentTime(ease.duration())
     assert card.off_progress() == pytest.approx(1.0)
-    assert card.graphicsEffect().opacity() == pytest.approx(0.5)
+    assert card.graphicsEffect().opacity() == pytest.approx(theme.metric("opacity.inactive"))
 
 
 def test_a_toggle_mid_transition_resumes_from_what_is_on_screen(qapp: QApplication) -> None:
@@ -508,6 +508,28 @@ def test_a_hovered_group_lights_its_outline_but_does_not_fill(qapp: QApplication
     # its whole subtree. Its outline carries the hover instead.
     assert "border" in card.styleSheet()
     assert "background" not in card.styleSheet()
+
+
+@pytest.mark.parametrize("simple", [False, True])
+def test_attack_and_area_dice_are_centred_in_their_buttons(qapp, simple):
+    from mm_companion.core.rules import KIND_AREA, RollSpec
+    from mm_companion.ui.cards import RollsFooter
+
+    footer = RollsFooter(
+        [
+            RollSpec("+10 Attack vs. Defense", modifier=10),
+            RollSpec("Area (free use): Sphere", kind=KIND_AREA),
+        ],
+        simple=simple,
+    )
+    footer.show()
+    qapp.processEvents()
+    dice = footer.findChildren(QLabel, "rollGlyph")
+    assert len(dice) == 2
+    for die in dice:
+        assert die.alignment() == Qt.AlignmentFlag.AlignCenter
+        assert abs(die.geometry().center().y() - die.parentWidget().rect().center().y()) <= 1
+    footer.hide()
 
 
 def test_a_power_that_rolls_nothing_has_no_dice_footer(qapp: QApplication) -> None:
@@ -807,7 +829,7 @@ def test_the_group_list_shows_the_refusal_rather_than_swallowing_it(
 def test_a_broken_build_warns_on_its_card_not_only_in_the_constructor(
     qapp: QApplication,
 ) -> None:
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QPushButton
 
     data = load_game_data()
     char = Character.new_default(data)
@@ -835,7 +857,9 @@ def test_a_broken_build_warns_on_its_card_not_only_in_the_constructor(
     char.powers.append(Power(name="Hex", effects=[curse]))
 
     sheet = CharacterSheet(data, char)
-    warnings = [lbl for lbl in sheet.powers.findChildren(QLabel) if lbl.text() == "⚠"]
+    warnings = [
+        lbl for lbl in sheet.powers.findChildren(QPushButton) if lbl.text() == "Power warning"
+    ]
     assert len(warnings) == 2
     tips = " ".join(w.toolTip() for w in warnings)
     # A Concealment saved at 2 when its senses buy 6 (as the old budget allowed).
@@ -844,7 +868,7 @@ def test_a_broken_build_warns_on_its_card_not_only_in_the_constructor(
 
 
 def test_the_card_and_the_constructor_read_the_same_checks(qapp: QApplication) -> None:
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QPushButton
 
     from mm_companion.ui.power_constructor import PowerConstructorWindow
 
@@ -856,7 +880,9 @@ def test_the_card_and_the_constructor_read_the_same_checks(qapp: QApplication) -
     char.powers.append(power)
 
     sheet = CharacterSheet(data, char)
-    (warning,) = [lbl for lbl in sheet.powers.findChildren(QLabel) if lbl.text() == "⚠"]
+    (warning,) = [
+        lbl for lbl in sheet.powers.findChildren(QPushButton) if lbl.text() == "Power warning"
+    ]
 
     window = PowerConstructorWindow(data, character=char, power=power)
     # The card lists every sentence; the constructor puts the same ones behind a headline
@@ -970,6 +996,27 @@ def _mode_toggle(sec: PowersSection) -> _ModeToggle:
     toggle = sec.findChild(_ModeToggle)
     assert toggle is not None
     return toggle
+
+
+def test_group_header_does_not_hold_every_power_card_open(qapp: QApplication) -> None:
+    sheet, _ = _grouped_sheet(STRUCTURE_ARRAY)
+    sheet.float_block("powers")
+    window = sheet._canvas.block_window("powers")
+    try:
+        for width in (420, 240, 800):
+            window.resize(width, 320)
+            for _ in range(10):
+                qapp.processEvents()
+            section = sheet.powers
+            assert section.width() <= section.parentWidget().width()
+            toggle = _mode_toggle(section)
+            buttons = toggle.findChildren(QPushButton)
+            assert all(toggle.rect().contains(button.geometry()) for button in buttons)
+            assert toggle.parentWidget().rect().contains(toggle.geometry())
+            if width == 800:
+                assert len({button.y() for button in buttons}) == 1
+    finally:
+        sheet.hide_block("powers")
 
 
 @pytest.mark.parametrize("preset", ["classic", "slate-dark", "parchment-light", "crimson-gold"])
@@ -2020,7 +2067,10 @@ def test_a_receded_card_keeps_its_dial_at_full_strength(qapp: QApplication) -> N
     assert dial.graphicsEffect() is None
     assert card.graphicsEffect() is None  # not the card either, or the dial would go too
     name = next(label for label in card.findChildren(QLabel) if label.text() == "Force Field")
-    assert name.parentWidget().graphicsEffect() is not None  # the rest of it is dim
+    from mm_companion.ui.cards.card import CardHeader
+
+    header = name.parentWidget().parentWidget()
+    assert isinstance(header, CardHeader) and header.graphicsEffect() is not None
 
 
 def test_an_inert_dial_recedes_with_the_group_it_cannot_control(qapp: QApplication) -> None:

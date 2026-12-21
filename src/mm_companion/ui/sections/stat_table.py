@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QFrame,
@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
+    QToolTip,
 )
 
 from mm_companion.core.data_loader import TraitRange
@@ -145,6 +146,73 @@ class PinMenuState:
         return UNPIN_ACTION_TEXT if self.is_pinned(ref) else PIN_ACTION_TEXT
 
 
+class _StatTable(AutoHeightTable):
+    """Read the same live values and sources even after columns have been hidden."""
+
+    rollRow = Signal(int)
+
+    def row_details(self, row: int) -> str:
+        name = self.item(row, COL_NAME)
+        spin = self.cellWidget(row, COL_RANK)
+        total = self.item(row, COL_TOTAL)
+        if name is None or spin is None or total is None:
+            return ""
+        lines = [name.text()]
+        for column in (COL_ABBR, COL_RANK, COL_TOTAL):
+            item = self.item(row, column)
+            value = spin.text() if column == COL_RANK else item.text()
+            if value:
+                lines.append(f"{self.horizontalHeaderItem(column).text()}: {value}")
+            if item and item.toolTip():
+                lines.append(item.toolTip())
+        if total.data(ROLL_ROLE):
+            lines.append("Space for details · Enter to roll")
+        return "\n".join(lines)
+
+    def viewportEvent(self, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.ToolTip:
+            details = self.row_details(self.rowAt(event.pos().y()))
+            if details:
+                QToolTip.showText(event.globalPos(), details, self.viewport())
+                return True
+        return super().viewportEvent(event)
+
+    def _show_details(self) -> None:
+        if not self.hasFocus() or not self.isVisible():
+            return
+        details = self.row_details(self.currentRow())
+        if not details:
+            QToolTip.hideText()
+            return
+        cell = self.visualRect(self.currentIndex())
+        QToolTip.showText(self.viewport().mapToGlobal(cell.bottomLeft()), details, self.viewport())
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        super().focusInEvent(event)
+        if self.currentRow() < 0 and self.rowCount():
+            self.setCurrentCell(0, COL_NAME)
+        if event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason):
+            QTimer.singleShot(0, self, self._show_details)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        QToolTip.hideText()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        key = event.key()
+        if event.modifiers() == Qt.KeyboardModifier.NoModifier:
+            if key == Qt.Key.Key_Space:
+                QTimer.singleShot(0, self, self._show_details)
+                return
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if not event.isAutoRepeat() and self.currentRow() >= 0:
+                    self.rollRow.emit(self.currentRow())
+                return
+        super().keyPressEvent(event)
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right):
+            QTimer.singleShot(0, self, self._show_details)
+
+
 def build_stat_table(
     entries: list,
     store: dict[str, QSpinBox],
@@ -188,7 +256,7 @@ def build_stat_table(
     # ``fit_width`` because this table *is* the whole block, so its columns are
     # what the block opens at — and what is left of them once the shed order below
     # has gone is the block's floor.
-    table = AutoHeightTable(0, len(HEADERS), fit_width=True)
+    table = _StatTable(0, len(HEADERS), fit_width=True)
     # No frame of its own: this table *is* the whole block, and its section already
     # draws a border round the block's content. Two borders a hair apart read as a
     # rendering fault, and the section's is the one that belongs to the block — so
@@ -217,9 +285,10 @@ def build_stat_table(
     # then the block scrolls; nothing is ever lost, and widening it back brings the
     # spin boxes straight back.
     table.set_shed_order([COL_ABBR, COL_RANK])
-    # Fits its content and never scrolls, so keep it out of the focus chain; the
-    # wheel then always falls through to the page.
-    table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    table.setAccessibleName("Abilities" if base_store is None else "Resistances")
+    table.setAccessibleDescription("Arrow keys select a trait. Space shows details. Enter rolls.")
+    table.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    table.setTabKeyNavigation(False)
     guard_wheel(table)
     # The dot a temporary condition leaves on a total (see mm_companion.ui.stat_mark),
     # painted over the cell rather than beside it, so it moves no column.
@@ -271,6 +340,7 @@ def build_stat_table(
             table, pin_menu_contributor(pin_ref, pin_sink, unpin_sink, pins or PinMenuState())
         )
     if roll_spec is not None and roll_sink is not None:
+        table.rollRow.connect(lambda r: _row_spec_to(table, r, roll_spec, roll_sink))
         table.cellDoubleClicked.connect(lambda r, _c: _row_spec_to(table, r, roll_spec, roll_sink))
         if load_sink is not None:
             # A single click always fires before the double-click that follows it, so

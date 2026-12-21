@@ -1,28 +1,28 @@
-"""The small round dot beside a stat a temporary condition is moving.
+"""The directional mark beside a stat a temporary condition is moving.
 
 A temporary condition — an All-Out Attack's −3 Defense, Defending's +2 — lasts until
 the start of its bearer's next turn and is removed by hand, so the sheet has to say
-which numbers are only borrowed. Every stat it touches gets a dot: green when the
-temporary conditions leave it higher, red when lower, and the tooltip names them.
+which numbers are only borrowed. Every stat it touches gets a triangle pointing up for an increase
+or down for a decrease. The tooltip names the sources.
 What a stat's mark *is* comes from :func:`~mm_companion.core.rules.temporary_marks`;
 this module only draws it, in two forms:
 
 - :class:`StatMark`, a widget for a readout built of labels (a power card's attack
   line, a simple-sheet box). It is **hidden, never removed**, while there is no mark,
-  and keeps its room while hidden, so a row does not jump when a dot comes and goes.
+  and keeps its room while hidden, so a row does not jump when a mark comes and goes.
 - :class:`StatMarkDelegate`, for a table cell (the Resistances and Skills totals): the
-  dot is painted into the cell's top-right corner over its ordinary contents, so it
+  mark is painted into the cell's top-right corner over its ordinary contents, so it
   costs the column no width and moves no text. A cell is marked by
   :func:`mark_item`, which writes :data:`MARK_ROLE`.
 
-Both colour the dot from the theme's ``tint.better`` / ``tint.worse`` and size it from
+Both colour the mark from the theme's ``tint.better`` / ``tint.worse`` and size it from
 ``mark.size``, read at paint time so a preset switch reaches them.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QPainter, QPolygon
 from PySide6.QtWidgets import (
     QSizePolicy,
     QStyledItemDelegate,
@@ -47,7 +47,7 @@ def mark_token(tone: str) -> str:
 
 
 def paint_mark(painter: QPainter, rect: QRect, tone: str) -> None:
-    """Draw one dot of *tone*, filling a square of ``mark.size`` centred in *rect*."""
+    """Draw a centred up or down triangle of *tone*."""
     size = int(theme.metric("mark.size"))
     if size <= 0:
         return
@@ -57,14 +57,17 @@ def paint_mark(painter: QPainter, rect: QRect, tone: str) -> None:
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QBrush(QColor(theme.color(mark_token(tone)))))
-    painter.drawEllipse(left, top, size, size)
+    tip, base = (top, top + size) if tone == MARK_BETTER else (top + size, top)
+    painter.drawPolygon(
+        QPolygon([QPoint(left, base), QPoint(left + size // 2, tip), QPoint(left + size, base)])
+    )
     painter.restore()
 
 
 class StatMark(QWidget):
-    """One stat's dot, as a widget: shown while a temporary condition moves the stat.
+    """One stat's mark, as a widget: shown while a temporary condition moves the stat.
 
-    Sized to the dot plus a hair of room either side, and fixed there: it is a mark,
+    Sized to the mark plus a hair of room either side, and fixed there: it is a mark,
     and a mark that stretched would push the number it belongs to around.
     """
 
@@ -87,7 +90,7 @@ class StatMark(QWidget):
         return self._tone
 
     def set_mark(self, mark: TemporaryMark | None) -> None:
-        """Show *mark*, or hide the dot when there is none."""
+        """Show *mark*, or hide the mark when there is none."""
         self._tone = mark.tone if mark is not None else ""
         self.setToolTip(mark.tooltip if mark is not None else "")
         self.setVisible(mark is not None)
@@ -114,7 +117,7 @@ def mark_item(item: QTableWidgetItem, mark: TemporaryMark | None) -> None:
 
 
 class StatMarkDelegate(QStyledItemDelegate):
-    """Paints a cell as usual, then its mark's dot in the cell's top-right corner.
+    """Paints a cell as usual, then a triangle in the cell's top-right corner.
 
     Installed on a table's Total column (``setItemDelegateForColumn``). A cell with no
     :data:`MARK_ROLE` paints exactly as it did without the delegate.

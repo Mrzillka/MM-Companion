@@ -73,14 +73,19 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
     QScrollArea,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from mm_companion.core import diagnostics, storage
 from mm_companion.ui import theme
-from mm_companion.ui.frameless import apply_window_flags, describe_on_top, size_grip_row
+from mm_companion.ui.control_icons import IconButton
+from mm_companion.ui.frameless import (
+    apply_window_flags,
+    describe_on_top,
+    fit_to_screen,
+    size_grip_row,
+)
 from mm_companion.ui.widgets import ElidingLabel
 
 #: The button's two faces.
@@ -88,7 +93,7 @@ COMPACT_GLYPH_FULL = "⤡"
 COMPACT_GLYPH_COMPACT = "⤢"
 
 
-class CompactOverlayButton(QToolButton):
+class CompactOverlayButton(IconButton):
     """The round button floating over the dice roller's bottom-right corner.
 
     The way in and out of compact mode, and the only one. It used to be a glyph
@@ -123,10 +128,6 @@ class CompactOverlayButton(QToolButton):
         self._park = parent
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        # Not a tab stop. It is chrome, reached with the mouse — and on a locked
-        # sheet, whose fields shed their focus chrome, a focusable button opens
-        # wearing a focus ring that reads exactly like a lit "on" state.
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         diameter = int(theme.metric("compact.button"))
         self.setFixedSize(diameter, diameter)
         # The glyph's size goes on the font, never in the sheet below: a
@@ -172,6 +173,11 @@ class CompactOverlayButton(QToolButton):
         Escape, or a double-click on the mini window's strip.
         """
         self.setChecked(compact)
+        self.describe(
+            "expand" if compact else "compact",
+            "Restore full window" if compact else "Open mini roller",
+            badge=True,
+        )
         self.setText(COMPACT_GLYPH_COMPACT if compact else COMPACT_GLYPH_FULL)
         self.setToolTip(
             "Give the rest of the window back"
@@ -230,6 +236,8 @@ def _overlay_style(diameter: int) -> str:
         # no lighten/darken helper in the theme layer, and inventing one for a
         # single button would be a colour rule living outside the tokens.
         f"QToolButton:hover {{ background: {theme.wash('accent', 0.85)}; }}\n"
+        f"QToolButton:focus {{ border: {int(theme.metric('focus.width'))}px solid "
+        f"{theme.color('text.on-badge')}; }}"
         f"QToolButton:pressed {{ background: {theme.wash('accent', 0.7)}; }}"
     )
 
@@ -274,31 +282,22 @@ class CompactStrip(QFrame):
         self._label.setObjectName("blockTitleLabel")
         layout.addWidget(self._label, stretch=1)
 
-        # U+1F588 black pushpin, not U+1F4CC — the plain symbol keeps the strip
-        # monochrome beside its ⤢ and ✕ neighbours, the same choice a block title
-        # bar makes. Checkable, so the button's own sunken state is the read-out
-        # and no stylesheet is needed to say "on".
-        self._pin_button = self._make_button("🖈", "")
+        self._pin_button = self._make_button("top", "Keep on top")
         self._pin_button.setCheckable(True)
         self._pin_button.toggled.connect(self._on_pin_toggled)
         layout.addWidget(self._pin_button)
 
-        expand = self._make_button("⤢", "Give the rest of the window back")
+        expand = self._make_button("expand", "Restore full window")
         expand.clicked.connect(self.expandRequested)
         layout.addWidget(expand)
 
-        close = self._make_button("✕", "Close this window")
+        close = self._make_button("close", "Close this window")
         close.clicked.connect(self.closeRequested)
         layout.addWidget(close)
 
-    def _make_button(self, glyph: str, tooltip: str) -> QToolButton:
-        button = QToolButton()
-        button.setText(glyph)
-        button.setAutoRaise(True)
-        button.setToolTip(tooltip)
-        # An arrow over the buttons even though the strip itself offers an open
-        # hand: they are things to click, not part of the handle.
-        button.setCursor(Qt.CursorShape.ArrowCursor)
+    def _make_button(self, key: str, tooltip: str) -> IconButton:
+        button = IconButton()
+        button.describe(key, tooltip)
         return button
 
     def set_title(self, text: str) -> None:
@@ -317,7 +316,9 @@ class CompactStrip(QFrame):
         self.onTopToggled.emit(checked)
 
     def _describe_pin(self, on_top: bool) -> None:
-        self._pin_button.setToolTip(describe_on_top(on_top))
+        self._pin_button.describe(
+            "top", "Stop keeping on top" if on_top else "Keep on top", describe_on_top(on_top)
+        )
 
     # -- dragging the window -------------------------------------------------
 
@@ -820,17 +821,11 @@ class CompactController(QObject):
                 int(preferences.get("width") or theme.metric("compact.width")),
                 int(preferences.get("height") or theme.metric("compact.height")),
             )
-        floor = self.page.floor()
-        size = size.expandedTo(floor)
         if roller is not None:
             origin = QPoint(roller.left() - chrome.left(), roller.top() - chrome.top())
         else:
             origin = (self._normal_geometry or self._window.geometry()).topLeft()
-        rect = QRect(origin, size)
-        screen = self._window.screen()
-        if screen is not None:
-            rect = _clamped(rect, screen.availableGeometry())
-        return rect
+        return fit_to_screen(QRect(origin, size), self._window, self.page.floor())
 
     def _animate_to(self, target: QRect, on_finished: Callable[[], None] | None = None) -> None:
         """Ease the window to *target*, or jump there when there is nothing to see.
@@ -887,11 +882,3 @@ class CompactController(QObject):
         self._animation = None
         if finisher is not None:
             finisher()
-
-
-def _clamped(rect: QRect, bounds: QRect) -> QRect:
-    """*rect* moved (never resized) to sit inside *bounds* as far as it can."""
-    placed = QRect(rect)
-    placed.moveLeft(max(bounds.left(), min(placed.left(), bounds.right() - placed.width() + 1)))
-    placed.moveTop(max(bounds.top(), min(placed.top(), bounds.bottom() - placed.height() + 1)))
-    return placed

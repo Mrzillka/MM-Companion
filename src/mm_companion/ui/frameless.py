@@ -15,8 +15,48 @@ always-on-top ``🖈`` says about itself are the same job twice, so they live he
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QSizeGrip, QWidget
+
+
+def fit_to_screen(rect: QRect, host: QWidget, floor: QSize) -> QRect:
+    """Keep the drag handle and sole resize grip reachable on opening.
+
+    Prefer the requested display, even if it is to the left of the primary.
+    When a saved monitor has gone away, use the host's screen instead.
+    """
+    screen = QGuiApplication.screenAt(rect.topLeft()) or QGuiApplication.screenAt(rect.center())
+    screen = screen or host.screen()
+    placed = QRect(rect)
+    if screen is None:
+        placed.setSize(rect.size().expandedTo(floor))
+        return placed
+    bounds = screen.availableGeometry()
+    placed.setSize(rect.size().boundedTo(bounds.size()).expandedTo(floor))
+    placed.moveLeft(max(bounds.left(), min(placed.left(), bounds.right() - placed.width() + 1)))
+    placed.moveTop(max(bounds.top(), min(placed.top(), bounds.bottom() - placed.height() + 1)))
+    return placed
+
+
+def fit_opening_window(window: QWidget) -> None:
+    """Keep the first decorated frame within its monitor's available work area.
+
+    Only the first show has this job. Mini mode, dragging, restoring from
+    maximized and changing window flags can all show the same window again.
+    """
+    if window.property("openingFrameChecked"):
+        return
+    window.setProperty("openingFrameChecked", True)
+    if window.isMaximized() or window.isFullScreen() or window.isMinimized():
+        return
+    frame = window.frameGeometry()
+    trim = frame.size() - window.size()
+    fitted = fit_to_screen(frame, window, window.minimumSize() + trim)
+    if fitted.size() != frame.size():
+        window.resize(fitted.size() - trim)
+    if fitted.topLeft() != frame.topLeft():
+        window.move(fitted.topLeft())
 
 
 def describe_on_top(on_top: bool) -> str:

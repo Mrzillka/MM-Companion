@@ -6,9 +6,9 @@ Reroll under the result, and an Actions popup whose shared rows keep to the tile
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, QSize
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt
 from PySide6.QtGui import QEnterEvent
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QToolTip, QWidget
 
 from mm_companion.core.rules import RollSpec
 from mm_companion.ui import dice_roller, theme
@@ -23,6 +23,7 @@ from mm_companion.ui.roll_history import (
     roll_breakdown,
     roll_headline,
 )
+from mm_companion.ui.roller.quick_rolls import _QuickRollButton
 from mm_companion.ui.roller.view import DiceRollerView
 
 pytestmark = pytest.mark.usefixtures("workspace")
@@ -169,6 +170,57 @@ def test_pills_share_their_line_and_float_their_x(qapp: QApplication) -> None:
     assert remove.isHidden()
     chips[0].enterEvent(QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
     assert not remove.isHidden()
+
+
+def test_a_long_quick_roll_keeps_its_remove_button_inside_the_strip(qapp: QApplication):
+    view = DiceRollerView()
+    view.show()
+    panel = view.panel
+    panel._add_quick_roll({"bonus": 4, "penalty": 0}, name="Perception at a distance")
+    panel.set_compact(True)
+    _settled(qapp, view, 260, 600)
+    chip = panel._quick_flow.itemAt(0).widget()
+    strip = panel._quick_container
+    assert strip.width() < chip.sizeHint().width()
+    assert strip.rect().contains(chip.geometry())
+    assert chip.rect().contains(chip._remove.geometry())
+
+
+def test_compact_quick_roll_menu_loads_and_removes_without_a_roll(qapp, monkeypatch):
+    view = DiceRollerView()
+    view.show()
+    panel = view.panel
+    panel.set_compact(True)
+    panel._add_quick_roll({"bonus": 4, "penalty": 0}, name="Perception at dawn")
+    panel._add_quick_roll({"bonus": 0, "penalty": 13}, name="Perception at dusk")
+    _settled(qapp, view, 208, 580)
+    button = panel._quick_menu_button
+    assert button.isVisible()
+    pills = panel._quick_container.findChildren(_QuickRollButton)
+    view.activateWindow()
+    panel._actions_button.setFocus()
+    qapp.processEvents()
+    for pill, modifier in zip(pills, ("+4", "-13"), strict=True):
+        assert pill.text().endswith(modifier)
+        assert pill.width() >= pill.fontMetrics().horizontalAdvance(modifier) + pill._chrome()
+        assert pill.accessibleName() in pill.toolTip()
+        pill.setFocus(Qt.FocusReason.TabFocusReason)
+        qapp.processEvents()
+        qapp.processEvents()
+        assert QToolTip.isVisible() and pill.accessibleName() in QToolTip.text()
+    panel._actions_button.setFocus()
+    panel._fill_quick_menu()
+    first, second = button.menu().actions()
+    assert first.text() == "Perception at dawn +4"
+    assert second.text() == "Perception at dusk -13"
+    monkeypatch.setattr(panel, "_start_roll", lambda: pytest.fail("unexpected roll"))
+    second.menu().actions()[0].trigger()
+    assert panel.current_spec().label == "Perception at dusk"
+    assert panel._modifier_spin.value() == -13
+    assert panel._transient
+    first.menu().actions()[-1].trigger()
+    assert [entry["name"] for entry in panel._quick_rolls] == ["Perception at dusk"]
+    assert button.isHidden()
 
 
 def test_a_justified_flow_widens_but_never_rewraps(qapp: QApplication) -> None:

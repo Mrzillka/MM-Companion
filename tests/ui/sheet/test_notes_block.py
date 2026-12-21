@@ -185,6 +185,19 @@ def test_the_preview_toggle_reads_as_the_action_it_offers(make_sheet, two_notes)
     assert sheet.notes._preview_button.text() == LABEL_PREVIEW
 
 
+def test_note_actions_fit_the_recommended_block_width(make_sheet, two_notes):
+    sheet = make_sheet()
+    sheet.float_block("notes")
+    window = sheet.canvas.block_window("notes")
+    window.resize(320, 260)
+    for ref in two_notes:
+        sheet.notes.open_note(ref)
+        pump()
+        for button in (sheet.notes._close_button, sheet.notes._preview_button):
+            if button.isVisible():
+                assert button.visibleRegion().boundingRect() == button.rect()
+
+
 def test_the_preview_toggle_does_not_move_when_it_flips(make_sheet, two_notes) -> None:
     # The two labels are different lengths and the button sits after a stretch, so
     # without a held width it would jump sideways out from under the cursor that

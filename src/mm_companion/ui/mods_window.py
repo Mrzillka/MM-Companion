@@ -138,6 +138,11 @@ class ModsWindow(QMainWindow):
         body.addWidget(self._build_details(), stretch=1)
         outer.addLayout(body)
 
+        inputs = QLabel(
+            "Choose a folder containing a mod manifest or a ZIP archive containing the mod."
+        )
+        inputs.setWordWrap(True)
+        outer.addWidget(inputs)
         outer.addLayout(self._build_bottom_bar())
         self.setCentralWidget(central)
 
@@ -181,14 +186,14 @@ class ModsWindow(QMainWindow):
 
     def _build_bottom_bar(self) -> QHBoxLayout:
         bar = QHBoxLayout()
-        add_button = QPushButton("Add Mod…")
+        add_button = QPushButton("Add from folder…")
         add_button.clicked.connect(self._add_mod)
         bar.addWidget(add_button)
         # A second button rather than one dialog offering both, because Qt has no
         # picker that takes a folder *or* a file — and because a zip is how a mod
         # actually arrives (a release asset), so the route needs to be visible
         # rather than something a user has to know to unpack for first.
-        add_zip_button = QPushButton("Add from Zip…")
+        add_zip_button = QPushButton("Add from ZIP…")
         add_zip_button.clicked.connect(self._add_mod_archive)
         bar.addWidget(add_zip_button)
         self._remove_button = QPushButton("Remove Mod")
@@ -225,6 +230,7 @@ class ModsWindow(QMainWindow):
             self._list.addItem(item)
         self._populating = False
 
+        self._list.setVisible(bool(self._list.count()))
         if self._list.count():
             self._list.setCurrentRow(0)
         self._refresh_details()
@@ -249,7 +255,7 @@ class ModsWindow(QMainWindow):
         enabled = mod.id in storage.mod_ids("enabled_mods")
         trusted = mod.id in storage.mod_ids("trusted_mods")
 
-        self._detail_name.setText(mod.name)
+        self._detail_name.setText(f"{mod.name} · {'Enabled' if enabled else 'Disabled'}")
         self._detail_version.setText(f"Version {mod.version}" if mod.version else "")
         self._detail_description.setText(mod.description or "No description provided.")
 

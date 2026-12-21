@@ -116,11 +116,16 @@ class FlowRule(QFrame):
 class FlowLayout(QLayout):
     """Lays items out horizontally, wrapping to the next row when out of width."""
 
-    def __init__(self, parent: QWidget | None = None, spacing: int = 4) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, spacing: int = 4, *, trailing: int = 0
+    ) -> None:
         super().__init__(parent)
         self.setSpacing(spacing)
+        # Keep the last few controls against the right edge, even when they wrap.
+        self._trailing = trailing
         self._items: list[QLayoutItem] = []
         self._separators: set[int] = set()  # id() of the separator items
+        self.balance_last_row = False
         self._justify = False
 
     def set_justify(self, justify: bool) -> None:
@@ -244,6 +249,8 @@ class FlowLayout(QLayout):
             above[0] = share
             shift = grown = 0
             for entry, left, top, size, rule in items:
+                if self._trailing and not self._justify and entry in self._items[-self._trailing :]:
+                    shift = max(0, right - last[1] - last[3].width())
                 grow = 0
                 if not rule:
                     grow = share + (1 if grown < extra else 0)
@@ -251,8 +258,28 @@ class FlowLayout(QLayout):
                 entry.setGeometry(QRect(QPoint(left + shift, top), size + QSize(grow, 0)))
                 shift += grow
 
+        balance_at = -1
+        if self.balance_last_row and len(self._items) >= 4:
+            # Preserve natural widths, including long captions. Only move a
+            # suffix of the penultimate row when the new last row fits.
+            widths = [item.sizeHint().width() for item in self._items]
+            previous = start = used = 0
+            for index, width in enumerate(widths):
+                if used and used + spacing + width > effective.width():
+                    previous, start, used = start, index, 0
+                used += (spacing if used else 0) + width
+            if start == len(widths) - 1 and start - previous >= 3:
+                for cut in range(previous + (len(widths) - previous + 1) // 2, start):
+                    if sum(widths[cut:]) + spacing * (start - cut) <= effective.width():
+                        balance_at = cut
+                        break
+
         for index, item in enumerate(self._items):
             hint = item.sizeHint()
+            # Give an oversized quick roll or toolbar part the actual width
+            # of its line so its caption can elide or its own controls wrap.
+            if (self._justify or self._trailing) and hint.width() > effective.width():
+                hint.setWidth(max(item.minimumSize().width(), effective.width()))
             if id(item) in self._separators:
                 after = self._items[index + 1] if index + 1 < len(self._items) else None
                 # Only between two items: not first on a line, and the next item must
@@ -269,7 +296,7 @@ class FlowLayout(QLayout):
             next_x = x + hint.width() + spacing
             # Against the edge itself, not ``right()``: that is the last pixel *inside*
             # the rect, so a row that fitted exactly used to wrap its last item.
-            if next_x - spacing > effective.x() + effective.width() and line_height > 0:
+            if (index == balance_at or next_x - spacing > right) and line_height > 0:
                 place(line, final=False)
                 line = []
                 x = effective.x()

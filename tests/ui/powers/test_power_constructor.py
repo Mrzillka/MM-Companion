@@ -10,7 +10,7 @@ import html
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from mm_companion.core.character import Character
 from mm_companion.core.data_loader import load_game_data
@@ -880,7 +880,11 @@ def test_section_row_marks_a_power_that_breaks_the_cap(qapp: QApplication) -> No
     )
 
     sheet = CharacterSheet(data, character)
-    warnings = [lbl for lbl in sheet.powers._list_host.findChildren(QLabel) if lbl.text() == "⚠"]
+    warnings = [
+        lbl
+        for lbl in sheet.powers._list_host.findChildren(QPushButton)
+        if lbl.text() == "Power warning"
+    ]
     assert warnings  # the over-cap power carries a warning marker
     assert "rank 30" in warnings[0].toolTip()
 
@@ -898,7 +902,11 @@ def test_strength_based_damage_uses_strength_in_the_pl_check(qapp: QApplication)
     character.powers.append(Power(name="Haymaker", effects=[effect]))
 
     sheet = CharacterSheet(data, character)
-    warnings = [lbl for lbl in sheet.powers._list_host.findChildren(QLabel) if lbl.text() == "⚠"]
+    warnings = [
+        lbl
+        for lbl in sheet.powers._list_host.findChildren(QPushButton)
+        if lbl.text() == "Power warning"
+    ]
     assert warnings  # Strength pushed the effective rank over the cap
     assert "rank 22" in warnings[0].toolTip()
 
@@ -1220,7 +1228,6 @@ def test_closing_the_editor_without_saving_leaves_the_power_unchanged(qapp: QApp
 
 
 def test_edit_button_hidden_in_locked_view(qapp: QApplication) -> None:
-    from PySide6.QtWidgets import QPushButton
 
     data = load_game_data()
     character = Character.new_default(data)
@@ -1229,11 +1236,20 @@ def test_edit_button_hidden_in_locked_view(qapp: QApplication) -> None:
     )
     sheet = CharacterSheet(data, character)
 
-    def edit_buttons() -> list[QPushButton]:
-        return [b for b in sheet.powers._list_host.findChildren(QPushButton) if b.text() == "✎"]
+    from PySide6.QtWidgets import QAbstractButton
 
-    assert edit_buttons() and all(b.isVisibleTo(sheet.powers) for b in edit_buttons())
+    def edit_buttons() -> list[QAbstractButton]:
+        return [
+            b
+            for b in sheet.powers._list_host.findChildren(QAbstractButton)
+            if b.text() == "✎" or b.accessibleName() == "Card actions"
+        ]
+
+    buttons = edit_buttons()
+    assert len(buttons) == 2
+    assert sum(b.isVisibleTo(sheet.powers) for b in buttons) == 1
     sheet.set_locked(True)
+    assert len(edit_buttons()) == 2
     assert all(not b.isVisibleTo(sheet.powers) for b in edit_buttons())
 
 

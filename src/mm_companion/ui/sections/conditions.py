@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QPushButton,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -58,9 +59,16 @@ from mm_companion.core.rules import (
     waiting_text,
 )
 from mm_companion.ui import theme
+from mm_companion.ui.control_icons import IconButton
 from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
+from mm_companion.ui.reflow import SHED_HYSTERESIS
 from mm_companion.ui.sections.titled_section import strip_groupbox_caption
-from mm_companion.ui.widgets import attach_context_removal, discard_widget, hline_separator
+from mm_companion.ui.widgets import (
+    attach_context_removal,
+    discard_widget,
+    hline_separator,
+    no_reentry,
+)
 
 CONDITIONS_ROW_HEIGHT = 44
 # Reserve enough height for the "+" header plus one category section (title, rule,
@@ -250,6 +258,52 @@ def condition_tooltip(
     return "<p>" + "</p><p>".join(parts) + "</p>"
 
 
+class TurnControls(QWidget):
+    """Keep the two turn actions together, even beside Simple Sheet's damage row."""
+
+    def __init__(self, host: FlowContainer) -> None:
+        super().__init__()
+        self._host = host
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(int(theme.metric("space.sm")))
+        self.start = QToolButton()
+        self.end = QToolButton()
+        self.more = QPushButton("Turn")
+        self.more.setToolTip("Start or end your turn")
+        menu = QMenu(self.more)
+        for button, label, tip in (
+            (self.start, START_TURN_TEXT, START_TURN_TIP),
+            (self.end, END_TURN_TEXT, END_TURN_TIP),
+        ):
+            button.setText(label)
+            button.setToolTip(tip)
+            row.addWidget(button)
+            action = menu.addAction(label)
+            action.setToolTip(tip)
+            action.triggered.connect(button.click)
+        self.more.setMenu(menu)
+        row.addWidget(self.more)
+        self.more.hide()
+        host.widthChanged.connect(self._fit)
+
+    def minimumSizeHint(self):  # noqa: N802
+        return self.more.sizeHint()
+
+    @no_reentry
+    def _fit(self) -> None:
+        needed = (
+            self.start.sizeHint().width() + self.end.sizeHint().width() + self.layout().spacing()
+        )
+        folded = not self.more.isHidden()
+        narrow = self._host.width() < needed + (SHED_HYSTERESIS if folded else 0)
+        if narrow != folded:
+            self.more.setVisible(narrow)
+            self.start.setVisible(not narrow)
+            self.end.setVisible(not narrow)
+            self._host.refresh_height()
+
+
 class ConditionsSection(QGroupBox):
     """The character's applied conditions, added via a "+" button and shown as chips.
 
@@ -290,28 +344,22 @@ class ConditionsSection(QGroupBox):
         self.setMinimumHeight(CONDITIONS_MIN_HEIGHT)
         outer = QVBoxLayout(self)
 
-        header = QHBoxLayout()
+        controls = FlowContainer()
+        header = FlowLayout(controls, spacing=outer.spacing(), trailing=1)
+        header.setContentsMargins(0, 0, 0, 0)
         self._add_condition_button = QToolButton()
         self._add_condition_button.setText("+")
         self._add_condition_button.setToolTip("Add a condition")
         self._add_condition_button.clicked.connect(self._show_condition_menu)
         header.addWidget(self._add_condition_button)
-        header.addStretch()
-        # The turn's two buttons. There is no turn clock, so the player says when: what
-        # lasts until the start of the turn comes off at Start turn (it was a "Clear
-        # temporary" shown only while something was), and what is shaken off as a turn
-        # ends is rolled at End turn.
-        self._start_turn_button = QToolButton()
-        self._start_turn_button.setText(START_TURN_TEXT)
-        self._start_turn_button.setToolTip(START_TURN_TIP)
-        self._start_turn_button.clicked.connect(lambda _=False: self.start_turn())
-        header.addWidget(self._start_turn_button)
-        self._end_turn_button = QToolButton()
-        self._end_turn_button.setText(END_TURN_TEXT)
-        self._end_turn_button.setToolTip(END_TURN_TIP)
-        self._end_turn_button.clicked.connect(lambda _=False: self.end_turn())
-        header.addWidget(self._end_turn_button)
-        outer.addLayout(header)
+        turns = TurnControls(controls)
+        header.addWidget(turns)
+        self._start_turn_button = turns.start
+        self._end_turn_button = turns.end
+        self._turn_menu = turns.more
+        turns.start.clicked.connect(lambda: self.start_turn())
+        turns.end.clicked.connect(lambda: self.end_turn())
+        outer.addWidget(controls)
 
         # One titled sub-group of chips per category (General / Damage / …), each with
         # a header + rule, hidden until it holds a chip. The groups and their order come
@@ -717,10 +765,10 @@ class ConditionsSection(QGroupBox):
                 font.setItalic(True)
                 outcome.setFont(font)
                 chip_layout.addWidget(outcome)
-            roll_button = QToolButton()
+            roll_button = IconButton()
             roll_button.setText("🎲")
             roll_button.setAutoRaise(True)
-            roll_button.setToolTip("Roll this turn's random action")
+            roll_button.describe("roll", "Roll this turn's random action")
             roll_button.clicked.connect(lambda checked=False, a=applied: self._roll_confused(a))
             chip_layout.addWidget(roll_button)
 
@@ -731,20 +779,22 @@ class ConditionsSection(QGroupBox):
         # And one an impression or an Affliction put on gets a die for resisting it
         # again — the same die, a different check (core.rules.condition_check).
         if condition_check_offered(self._character, self._data, applied):
-            recover_button = QToolButton()
+            recover_button = IconButton()
             recover_button.setText("🎲")
             recover_button.setAutoRaise(True)
-            recover_button.setToolTip(condition_check_hint(self._data, applied))
+            recover_button.describe(
+                "roll", f"Roll recovery for {name}", condition_check_hint(self._data, applied)
+            )
             recover_button.clicked.connect(lambda checked=False, a=applied: self.roll_recovery(a))
             chip_layout.addWidget(recover_button)
 
         # A temporary chip gets a visible ✕ as well: it is the one kind of condition
         # that is taken off routinely, every turn, often one at a time.
         if applied.temporary:
-            dismiss = QToolButton()
+            dismiss = IconButton()
             dismiss.setText(DISMISS_GLYPH)
             dismiss.setAutoRaise(True)
-            dismiss.setToolTip(f"Take off {name}")
+            dismiss.describe("close", f"Take off {name}")
             dismiss.clicked.connect(lambda checked=False, a=applied: self._shed_condition(a))
             chip_layout.addWidget(dismiss)
 

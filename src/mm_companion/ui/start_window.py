@@ -16,11 +16,15 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -40,7 +44,7 @@ from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
 from mm_companion.ui.main_window import MainWindow, opening_text
 from mm_companion.ui.session_bridge import SessionBridge
 from mm_companion.ui.version_badge import VersionBadge
-from mm_companion.ui.widgets import muted_style
+from mm_companion.ui.widgets import discard_widget, guard_wheel, muted_style
 
 CARD_IMAGE_SIZE = 120
 CHARACTER_FILTER = "Character files (*.json)"
@@ -70,6 +74,8 @@ class CharacterCard(QFrame):
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._summary = summary
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(summary.name)
         self._removable = removable
 
         layout = QVBoxLayout(self)
@@ -81,7 +87,7 @@ class CharacterCard(QFrame):
         resolved = library.resolve_image_path(summary.image_path)
         pixmap = QPixmap(resolved) if resolved else QPixmap()
         if pixmap.isNull():
-            image.setText("No image")
+            image.setText("".join(word[0] for word in summary.name.split()[:2]).upper() or "?")
         else:
             image.setPixmap(
                 pixmap.scaled(
@@ -94,12 +100,23 @@ class CharacterCard(QFrame):
         layout.addWidget(image, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         name = QLabel(summary.name)
+        name.setTextFormat(Qt.TextFormat.PlainText)
+        name.setWordWrap(True)
+        name.setFixedWidth(CARD_IMAGE_SIZE)
+        name.setMaximumHeight(name.fontMetrics().lineSpacing() * 2 + name.fontMetrics().leading())
+        name.setToolTip(summary.name)
         name.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(name)
 
         pl = QLabel(f"PL {summary.power_level}")
         pl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(pl)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit(self._summary)
+            return
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt override)
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.pos()):
@@ -211,7 +228,7 @@ class StartWindow(QMainWindow):
         """Look for a newer release in the background; the badge shows what it finds."""
         self._version_badge.check_for_update()
 
-    def _build_library(self) -> QScrollArea:
+    def _build_library(self) -> QWidget:
         """The right-hand scroll area holding one card per saved character."""
         # A FlowContainer, so the library reports the height its wrapped rows really
         # need: a bare host claims one row's worth, and every card past the first row
@@ -237,8 +254,53 @@ class StartWindow(QMainWindow):
         self._library = QScrollArea()
         self._library.setWidgetResizable(True)
         self._library.setWidget(host)
+        panel = QWidget()
+        column = QVBoxLayout(panel)
+        column.setContentsMargins(0, 0, 0, 0)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Search by hero or character name")
+        self._search.setClearButtonEnabled(True)
+        self._search.setAccessibleName("Search characters")
+        column.addWidget(self._search)
+        options = QHBoxLayout()
+        self._order = QComboBox()
+        self._order.addItems(["Name", "Recent saves"])
+        self._order.setAccessibleName("Sort characters")
+        self._view_mode = QComboBox()
+        self._view_mode.addItems(["Cards", "List"])
+        self._view_mode.setAccessibleName("Character view")
+        for combo in (self._order, self._view_mode):
+            guard_wheel(combo)
+            options.addWidget(combo)
+        column.addLayout(options)
+        self._list = QListWidget()
+        self._list.setAccessibleName("Saved characters")
+        self._list.itemActivated.connect(
+            lambda item: self._open_summary(item.data(Qt.ItemDataRole.UserRole))
+        )
+        self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._list.customContextMenuRequested.connect(self._list_menu)
+        column.addWidget(self._library, 1)
+        column.addWidget(self._list, 1)
+        self._search.textChanged.connect(self._filter_library)
+        self._search.returnPressed.connect(self._open_first)
+        self._order.currentIndexChanged.connect(self._filter_library)
+        self._view_mode.currentIndexChanged.connect(self._filter_library)
         self._populate_cards()
-        return self._library
+        return panel
+
+    def _list_menu(self, pos) -> None:
+        item = self._list.itemAt(pos)
+        if item:
+            menu = QMenu(self._list)
+            delete = menu.addAction("Delete character…")
+            if menu.exec(self._list.viewport().mapToGlobal(pos)) == delete:
+                self._delete_summary(item.data(Qt.ItemDataRole.UserRole))
+            menu.deleteLater()
+
+    def _open_first(self) -> None:
+        if self._matches:
+            self._open_summary(self._matches[0])
 
     def _build_empty_state(self) -> QWidget:
         """What the library shows with nothing saved: a way forward, not a blank."""
@@ -254,27 +316,60 @@ class StartWindow(QMainWindow):
         hint.setWordWrap(True)
         hint.setStyleSheet(muted_style(italic=True))
         column.addWidget(hint)
-        row = QHBoxLayout()
-        row.addStretch()
-        create = QPushButton("Create your first character")
-        create.clicked.connect(self._create_new_character)
-        row.addWidget(create)
-        row.addStretch()
-        column.addLayout(row)
+        self._empty_title = label
+        self._empty_hint = hint
         column.addStretch()
         return panel
 
     def _populate_cards(self) -> None:
         """(Re)fill the library from the store, or show the empty state."""
+        self._summaries = list_saved_characters()
+        self._filter_library()
+
+    @staticmethod
+    def _modified(summary: CharacterSummary) -> float:
+        try:
+            return summary.path.stat().st_mtime if summary.path else 0
+        except OSError:
+            return 0
+
+    def _filter_library(self) -> None:
         # Clear any existing cards so a refresh doesn't stack duplicates.
         while self._cards_flow.count():
             item = self._cards_flow.takeAt(0)
             widget = item.widget() if item else None
             if widget is not None:
-                widget.deleteLater()
+                discard_widget(widget)
 
-        summaries = list_saved_characters()
+        self._list.clear()
+        words = self._search.text().casefold().split()
+        summaries = [
+            s
+            for s in self._summaries
+            if all(word in " ".join((s.name, *s.aliases)).casefold() for word in words)
+        ]
+        if self._order.currentIndex():
+            summaries.sort(key=self._modified, reverse=True)
+        self._matches = summaries
+        compact = bool(summaries and self._view_mode.currentIndex())
+        self._library.setVisible(not compact)
+        self._list.setVisible(compact)
+        for control in (self._search, self._view_mode, self._order):
+            control.setVisible(bool(self._summaries))
+        if compact:
+            for summary in summaries:
+                item = QListWidgetItem(f"{summary.name} · PL {summary.power_level}")
+                item.setData(Qt.ItemDataRole.UserRole, summary)
+                self._list.addItem(item)
+            self._list.setCurrentRow(0)
+            return
         if not summaries:
+            self._empty_title.setText("No matches" if self._summaries else "No characters yet")
+            self._empty_hint.setText(
+                "Clear the search to see all characters."
+                if self._summaries
+                else "Choose Create New Character to begin."
+            )
             self._library_stack.setCurrentWidget(self._empty_state)
             return
 

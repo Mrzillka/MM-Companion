@@ -177,6 +177,18 @@ def test_a_group_takes_the_boards_width_and_its_rows_fit_inside(
     (group,) = _board(window)
     for row in group.rows:
         assert row.width() < group.width()
+    window.resize(800, 580)
+    for _ in range(6):
+        qapp.processEvents()
+    assert group.width() <= window._npc_container.width()
+    for control in (group._fold, group._menu_button):
+        assert control.isVisible()
+        assert group.rect().contains(control.mapTo(group, control.rect().bottomRight()))
+    group._fold.click()
+    assert group.status_text() == "2 up · 0 down"
+    assert all(not row.isVisible() for row in group.rows)
+    group._fold.click()
+    assert all(row.isVisible() for row in group.rows)
     window.hide()
 
 

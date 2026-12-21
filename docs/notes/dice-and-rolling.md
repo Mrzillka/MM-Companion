@@ -98,6 +98,12 @@ Working notes for MM-Companion, split out of [AGENTS.md](../../AGENTS.md).
     unnamed one "d20 +2" (`PLAIN_CHIP`). It used to show the name *or* the numbers.
     `_QuickRollButton.sizeHint` is the caption plus `space.sm` + `focus.width` either
     side: the platform asked ~30px more, which made a short pill a slab.
+    When the caption no longer fits, keep the signed modifier and elide the
+    name. Hover and keyboard focus both reveal the full expression. With
+    several saved rolls and limited space, **Quick rolls** lists the full
+    labels with Load, Roll now and Remove for each. The button reads **…**
+    at the smallest widths. Load stages the check without starting a roll.
+    Both paths spend the same temporary name and modifier on the next roll.
   - **The die glows with how the roll went** for `OUTCOME_GLOW_MS` (`outcome_token`,
     `_glow_outcome`): green or red when graded, `dice.critical` (gold, a colour token
     of its own) on a natural 20 and red on a natural 1, DC or not. Routine checks and a

@@ -266,6 +266,35 @@ def test_legacy_condition_list_still_loads() -> None:
 # --------------------------------------------------------------------------- #
 
 
+def test_turn_menu_only_replaces_the_pair_when_they_cannot_share_a_row(qapp, data, monkeypatch):
+    section = ConditionsSection(data, Character())
+    start, end = section._start_turn_button, section._end_turn_button
+    header = start.parentWidget()
+    calls = []
+    monkeypatch.setattr(section, "start_turn", lambda: calls.append("start"))
+    monkeypatch.setattr(section, "end_turn", lambda: calls.append("end"))
+    section.show()
+    for width in (340, 125, 340):
+        section.resize(width, 200)
+        for _ in range(5):
+            qapp.processEvents()
+        assert section.width() == width
+        assert section._turn_menu.isVisible() == (width == 125)
+        assert start.isVisible() == end.isVisible() == (width == 340)
+        if width == 125:
+            assert header.rect().contains(section._turn_menu.geometry())
+            menu = section._turn_menu.menu()
+            menu.aboutToShow.emit()
+            assert not calls
+            for action in menu.actions():
+                action.trigger()
+            assert calls == ["start", "end"]
+        else:
+            assert header.rect().contains(end.geometry())
+            assert not start.geometry().intersects(end.geometry())
+            assert start.y() == end.y()
+
+
 def test_section_renders_a_chip_per_applied_condition(qapp: QApplication) -> None:
     data = load_game_data()
     char = Character()

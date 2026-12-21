@@ -302,5 +302,8 @@ def test_the_strip_menu_fills_a_window_menu(make_sheet) -> None:
     menu.aboutToShow.emit()  # refilled, not appended to
 
     titles = [action.text() for action in menu.actions() if action.text()]
-    assert titles == ["Position", "Unpin all"]
+    assert titles == ["Position", "Collapse pinned strip", "Unpin all"]
+    next(a for a in menu.actions() if a.text() == "Collapse pinned strip").trigger()
+    menu.aboutToShow.emit()
+    assert "Expand pinned strip" in [a.text() for a in menu.actions()]
     menu.deleteLater()

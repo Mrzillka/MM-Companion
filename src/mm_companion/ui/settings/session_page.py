@@ -40,7 +40,7 @@ from mm_companion.ui.widgets import muted_style, tinted_style, with_help
 SESSION_PAGE_TITLE = "Session"
 
 #: Said under the heading while there is no session to set anything for.
-NO_SESSION_TEXT = "No session open: the book's rules apply."
+NO_SESSION_TEXT = "No session open. Start or resume one as GM to edit its rules."
 #: And while there is one.
 IN_SESSION_TEXT = (
     "These belong to the session that is open now. Another session keeps its own, "

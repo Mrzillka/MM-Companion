@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -64,6 +65,7 @@ from mm_companion.ui.card_drop import CardDropFlow
 from mm_companion.ui.compact import CompactController
 from mm_companion.ui.connection_indicator import install_connection_indicator
 from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
+from mm_companion.ui.frameless import fit_opening_window
 from mm_companion.ui.gm.actions import GMActionsMixin
 from mm_companion.ui.gm.combat import GMCombatMixin
 from mm_companion.ui.gm.hosting import GMHostingMixin
@@ -286,6 +288,7 @@ class GMWindow(
         # The page and the pinned strip beside it — the GM keeps a block (the
         # roll history, say) in view while the rest of the board scrolls.
         self._board = PinnedBoard(self._scroll, self._canvas)
+        self._board.panel.allow_collapse = True
         self._canvas.set_pinned_board(self._board)
 
         # Everything that is the GM window proper, so compact mode can hide it in
@@ -367,6 +370,11 @@ class GMWindow(
         self._copy_code_action = session_menu.addAction("Copy join code")
         self._copy_code_action.setEnabled(False)
         self._copy_code_action.triggered.connect(self._copy_code)
+        self._copy_code_action.changed.connect(self._sync_invite)
+        self._sync_invite()
+        self._jump_action = session_menu.addAction("Oldest waiting decision")
+        self._jump_action.setEnabled(False)
+        self._jump_action.triggered.connect(self._jump_waiting)
         # The affordance that always works: a notice can be dismissed, the corner
         # read-out cannot be clicked, and the failure can arrive with no cue at all
         # (a UPnP mapping the router quietly dropped raises nothing). So there is
@@ -389,6 +397,7 @@ class GMWindow(
             action.toggled.connect(lambda visible, k=key: self._on_block_toggled(k, visible))
             self._block_actions[key] = action
         view_menu.addSeparator()
+        self._canvas.attach_floating_menu(view_menu)
         attach_strip_menu(view_menu.addMenu("Pinned Strip"), self._board.panel)
         view_menu.addAction("Reset Layout").triggered.connect(self._reset_layout)
         self._canvas.block_visibility_changed.connect(self._on_block_visibility_changed)
@@ -523,12 +532,38 @@ class GMWindow(
         layout.addWidget(self._scene_board, stretch=1)
         return box
 
+    def _sync_invite(self):
+        online = self._copy_code_action.isEnabled()
+        self._no_players.setEnabled(online)
+        self._no_players.setText(
+            "Invite players · Copy join code" if online else "No players · Offline"
+        )
+
+    def _waiting_changed(self, count: int):
+        title = f"Rolls · {count} waiting" if count else "Rolls"
+        self._canvas.block_frame("rolls").title_bar.set_title(title)
+        self._jump_action.setText(f"Oldest waiting decision ({count})")
+        self._jump_action.setEnabled(bool(count))
+        self._jump.setText(f"{count} waiting · Show oldest")
+        self._jump.setVisible(bool(count))
+
+    def _jump_waiting(self):
+        if self._canvas.is_hidden("rolls"):
+            self._canvas.show_block("rolls")
+        group = self._canvas.group_for("rolls")
+        if group is not None:
+            group.set_active_index(group.keys.index("rolls"))
+        if self._board.panel.collapsed and self._canvas.is_pinned("rolls"):
+            self._canvas.set_strip_collapsed(False)
+        self._history.jump_to_oldest()
+
     def _build_players_box(self) -> QGroupBox:
         box = QGroupBox("Players")
         layout = QVBoxLayout(box)
 
-        self._no_players = _wrapped(NO_PLAYERS)
-        self._no_players.setEnabled(False)
+        self._no_players = QPushButton("Invite players · Copy join code")
+        self._no_players.setToolTip(NO_PLAYERS)
+        self._no_players.clicked.connect(self._copy_code)
         layout.addWidget(self._no_players)
 
         # A drop target only so a player's own card dragged out and back reads as a
@@ -539,7 +574,12 @@ class GMWindow(
         # A flow re-wraps on its own; the shared card width has to be re-measured,
         # since what it may be depends on the room the block has (_sync_card_widths).
         self._cards_container.widthChanged.connect(self._sync_card_widths)
+        # A previous card width must never hold the flow wider than its viewport.
+        policy = self._cards_container.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self._cards_container.setSizePolicy(policy)
         layout.addWidget(self._cards_container)
+        self._cards_container.hide()
         layout.addStretch()
         return box
 
@@ -590,6 +630,10 @@ class GMWindow(
         # Dropped onto the middle of another card: the two become a group.
         self._npc_container.merged.connect(self._merge_npcs)
         self._npc_container.widthChanged.connect(self._sync_card_widths)
+        # A previous card width must never hold the flow wider than its viewport.
+        policy = self._npc_container.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self._npc_container.setSizePolicy(policy)
         layout.addWidget(self._npc_container)
         layout.addStretch()
         return box
@@ -618,7 +662,12 @@ class GMWindow(
         layout = QVBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        self._jump = QPushButton()
+        self._jump.hide()
+        self._jump.clicked.connect(self._jump_waiting)
+        layout.addWidget(self._jump)
         self._history = RollHistoryPanel(gm=True)
+        self._history.waitingChanged.connect(self._waiting_changed)
         self._history.rollRemovedLocally.connect(self._on_local_roll_removed)
         self._history.rollRevealedLocally.connect(self._on_local_roll_revealed)
         self._view = DiceRollerView(hidden_option=True, history=self._history)
@@ -707,6 +756,9 @@ class GMWindow(
         else:
             detail = ""
         self._set_status(f"Not hosting{detail}.", "")
+        if not detail:
+            # Offline is already visible in the menu bar on a fresh board.
+            self._status_notice.dismiss()
         self.setWindowTitle(f"GM Mode — {self._state.name}")
 
     def _set_status(self, text: str, colour: str) -> None:
@@ -803,6 +855,7 @@ class GMWindow(
         """Arm this window as the process-wide session."""
         set_active_session(self._bridge)
         super().showEvent(event)
+        fit_opening_window(self)
         self._schedule_spare_npc()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt override)

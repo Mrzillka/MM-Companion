@@ -36,7 +36,7 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QFrame, QGridLayout, QWidget
 
 from mm_companion.ui import theme
-from mm_companion.ui.reflow import ReflowBox, prefers_row
+from mm_companion.ui.reflow import ReflowBox
 from mm_companion.ui.roller.fields import FieldRow
 from mm_companion.ui.widgets import no_reentry
 
@@ -289,7 +289,9 @@ class RollControls(QWidget):
         """Show only the innermost steps when the full ones do not fit; ``True`` if
         that changed."""
         full = self._fields_width(_min_width, tight=False)
-        tight = not prefers_row(self.available_width(), full, not self._tight, self.HYSTERESIS)
+        # Shed as soon as the full row would clip a label. Keep the dead-band
+        # on the way back up so a scrollbar cannot bring the steps straight back.
+        tight = self.available_width() < full + (self.HYSTERESIS if self._tight else 0)
         if tight == self._tight:
             return False
         self._tight = tight

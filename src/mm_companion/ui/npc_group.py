@@ -19,9 +19,9 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
-    QHBoxLayout,
     QLabel,
     QMenu,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -30,7 +30,8 @@ from mm_companion.core.npc_groups import NPCGroup
 from mm_companion.core.rules import DEFEAT_NONE
 from mm_companion.ui import theme
 from mm_companion.ui.card_chips import start_card_drag
-from mm_companion.ui.npc_card import DRAG_THRESHOLD, NPCCard, _small_button
+from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
+from mm_companion.ui.npc_card import DRAG_THRESHOLD, NPCCard
 from mm_companion.ui.widgets import muted_style
 
 #: What a group's dragged header carries: ``"npcgroup:<group id>"``.
@@ -71,8 +72,8 @@ class NPCGroupCard(QFrame):
         layout.setContentsMargins(*theme.box("card.margins"))
         layout.setSpacing(int(theme.metric("space.xs")))
 
-        self._header = QWidget()
-        header = QHBoxLayout(self._header)
+        self._header = FlowContainer()
+        header = FlowLayout(self._header, trailing=2)
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(int(theme.metric("space.sm")))
         self._title = QLabel()
@@ -82,9 +83,13 @@ class NPCGroupCard(QFrame):
         header.addWidget(self._title)
         self._status = QLabel()
         self._status.setStyleSheet(muted_style())
-        header.addWidget(self._status, stretch=1)
-        # The same square as every small control on a GM card, so it reads as one.
-        self._menu_button = _small_button(MENU_GLYPH)
+        header.addWidget(self._status)
+        self._fold = QToolButton()
+        self._fold.setCheckable(True)
+        self._fold.setText("Collapse")
+        header.addWidget(self._fold)
+        self._menu_button = QToolButton()
+        self._menu_button.setText("Actions")
         self._menu_button.setToolTip(
             "Team attack, team or group check, rename, put on the Scene, or ungroup"
         )
@@ -93,10 +98,15 @@ class NPCGroupCard(QFrame):
                 self._menu_button.mapToGlobal(self._menu_button.rect().bottomLeft())
             )
         )
-        header.addWidget(self._menu_button, alignment=Qt.AlignmentFlag.AlignTop)
+        header.addWidget(self._menu_button)
         self._header.setToolTip("Drag to move the whole group; right-click for its menu")
         layout.addWidget(self._header)
 
+        self._members = QWidget()
+        layout.addWidget(self._members)
+        layout = QVBoxLayout(self._members)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._fold.toggled.connect(self._collapse)
         for index, row in enumerate(self._rows):
             if index:
                 line = QFrame()
@@ -125,12 +135,19 @@ class NPCGroupCard(QFrame):
     def status_text(self) -> str:
         return self._status.text()
 
+    def _collapse(self, collapsed: bool):
+        self._members.setVisible(not collapsed)
+        self._fold.setText("Expand" if collapsed else "Collapse")
+        self.refresh_status()
+
     def refresh_status(self) -> None:
         """Restate the header: the name, the head count, and how many are still up."""
         count = len(self._rows)
         self._title.setText(f"{self._name} ×{count}")
         down = sum(1 for row in self._rows if row.defeat != DEFEAT_NONE)
-        self._status.setText(f"{count - down} up · {down} down" if down else "")
+        self._status.setText(
+            f"{count - down} up · {down} down" if down or self._fold.isChecked() else ""
+        )
 
     def build_menu(self) -> QMenu:
         """The group's menu (the ☰ button and a right-click on the header)."""

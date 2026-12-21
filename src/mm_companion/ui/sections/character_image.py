@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QGroupBox,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSizePolicy,
@@ -98,6 +99,7 @@ class CharacterImageSection(QGroupBox):
         self._data = data
         self._character = character
         self._locked = False
+        self._small = False
 
         layout = QVBoxLayout(self)
         self._image_label = ScalingImageLabel()
@@ -105,16 +107,57 @@ class CharacterImageSection(QGroupBox):
         self._image_label.setFrameShape(QLabel.Shape.Box)
         layout.addWidget(self._image_label, stretch=1)
 
-        self._load_button = QPushButton("Load Image…")
-        self._load_button.clicked.connect(self._load_image)
+        self._load_button = QPushButton("Image")
+        self._load_button.setAccessibleName("Portrait image options")
+        self._load_button.setToolTip("Choose or remove the portrait")
+        menu = QMenu(self._load_button)
+        menu.addAction("Load image…", self._load_image)
+        remove = menu.addAction("Remove portrait", self._remove_image)
+        remove.setToolTip("Remove the portrait from this character and keep the image file")
+        menu.aboutToShow.connect(self._sync_menu)
+        self._load_button.setMenu(menu)
         layout.addWidget(self._load_button, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         # Reflect any image a loaded character already carries.
-        if self._character.image_path:
-            self._show_image(resolve_image_path(self._character.image_path))
+        self.reseed()
         self._loading = False
 
+    def set_small_screen(self, small: bool) -> None:
+        if self._small == small:
+            return
+        self._small = small
+        self._sync_portrait()
+
+    def small_screen_width(self) -> int | None:
+        """Give an empty portrait just enough space for its menu in a new pair."""
+        if self._character.image_path:
+            return None
+        button = self._load_button
+        extra = button.fontMetrics().horizontalAdvance("Add ") if button.text() == "Image" else 0
+        margins = self.layout().contentsMargins()
+        return button.sizeHint().width() + extra + margins.left() + margins.right()
+
+    def _sync_portrait(self) -> None:
+        empty = not self._character.image_path
+        self._load_button.setText("Add image" if self._small and empty else "Image")
+        self._image_label.setVisible(not (self._small and empty and not self._locked))
+
+    def _sync_menu(self) -> None:
+        # Reparenting a floated block can invalidate a borrowed action wrapper.
+        load, remove = self._load_button.menu().actions()
+        load.setEnabled(not self._locked)
+        remove.setEnabled(bool(self._character.image_path) and not self._locked)
+
+    def _remove_image(self) -> None:
+        if self._locked or not self._character.image_path:
+            return
+        self._character.image_path = None
+        self.reseed()
+        self.edited.emit()
+
     def _load_image(self) -> None:
+        if self._locked:
+            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Select character image",
@@ -141,6 +184,7 @@ class CharacterImageSection(QGroupBox):
             self._show_image(resolve_image_path(self._character.image_path))
             return
         self._character.image_path = path
+        self._sync_portrait()
         if not self._loading:
             self.edited.emit()
 
@@ -160,8 +204,10 @@ class CharacterImageSection(QGroupBox):
         and a ``None`` path renders the "No image" placeholder.
         """
         self._show_image(resolve_image_path(self._character.image_path))
+        self._sync_portrait()
 
     def set_locked(self, locked: bool) -> None:
         """Hide the image loader while locked; the portrait stays visible."""
         self._locked = locked
         self._load_button.setVisible(not locked)
+        self._sync_portrait()

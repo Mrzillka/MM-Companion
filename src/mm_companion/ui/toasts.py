@@ -332,7 +332,7 @@ def _fitted_height(widget: QWidget, width: int) -> int:
 
 
 class ToastStack(QWidget):
-    """A column of :class:`ToastCard` floating over the bottom-right corner of *host*.
+    """A column of :class:`ToastCard` floating over the chosen corner of *host*.
 
     In no layout: a plain child of the host, placed by hand from an event filter on the
     host's resize and raised over its siblings — the same arrangement as the compact
@@ -369,7 +369,12 @@ class ToastStack(QWidget):
 
     def message(self, text: str, colour: str = "") -> ToastCard:
         """Show a one-off message, which deletes itself once it has gone."""
+        for existing in self.cards():
+            if not existing.isHidden() and existing.property("noticeText") == text:
+                existing.poke()
+                return existing
         card = ToastCard()
+        card.setProperty("noticeText", text)
         label = wrapped_label(text)
         if colour:
             label.setStyleSheet(f"color: {colour};")
@@ -418,14 +423,47 @@ class ToastStack(QWidget):
             height = sum(_fitted_height(card, width) for card in visible)
             height += spacing * (len(visible) - 1)
             height = min(height, max(0, self._host.height() - 2 * margin))
-            self.setGeometry(
-                QRect(
-                    self._host.width() - width - margin,
-                    self._host.height() - height - margin,
-                    width,
-                    height,
+            corner = storage.roll_notification_corner()
+            right = corner.endswith("right")
+            bottom = corner.startswith("bottom")
+            x = self._host.width() - width - margin if right else margin
+            y = self._host.height() - height - margin if bottom else margin
+            # Try the requested corner first, then the nearest clear space beside
+            # the die, compact toggle and connection badge. A move past one control
+            # must not put the stack back on top of another.
+            obstacles = [
+                QRect(self._host.mapFromGlobal(control.mapToGlobal(QPoint())), control.size())
+                for control in self._host.window().findChildren(QWidget)
+                if (
+                    control.objectName() == "dieButton"
+                    or type(control).__name__ in {"CompactOverlayButton", "ConnectionIndicator"}
                 )
+                and control.isVisible()
+            ]
+            xs, ys = [x], [y]
+            for rect in obstacles:
+                xs.extend((rect.left() - width - margin, rect.right() + margin))
+                ys.extend((rect.top() - height - margin, rect.bottom() + margin))
+
+            def score(rect: QRect) -> tuple[int, int]:
+                covered = 0
+                for obstacle in obstacles:
+                    overlap = rect.intersected(obstacle)
+                    covered += overlap.width() * overlap.height()
+                return covered, abs(rect.x() - x) + abs(rect.y() - y)
+
+            target = min(
+                (
+                    QRect(left, top, width, height)
+                    for left in xs
+                    if margin <= left <= self._host.width() - width - margin
+                    for top in ys
+                    if margin <= top <= self._host.height() - height - margin
+                ),
+                key=score,
+                default=QRect(x, y, width, height),
             )
+            self.setGeometry(target)
             self.raise_()
         finally:
             self._placing = False

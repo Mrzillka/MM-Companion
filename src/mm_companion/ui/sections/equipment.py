@@ -57,7 +57,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QVariantAnimation, Signal
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, Qt, QVariantAnimation, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QGridLayout,
@@ -67,6 +67,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -122,6 +123,7 @@ from mm_companion.ui.cards import (
     simple_effects_block,
     terms_style,
 )
+from mm_companion.ui.cards.card import CardHeader, warning_link
 from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
 from mm_companion.ui.platform_editor import PlatformEditorDialog, platform_kind_title
 from mm_companion.ui.power_constructor import PowerConstructorWindow
@@ -132,6 +134,7 @@ from mm_companion.ui.sections.titled_section import TitledSection
 from mm_companion.ui.simple.style import term_label
 from mm_companion.ui.widgets import (
     BOLD_STYLE,
+    ElidingLabel,
     HeldRebuild,
     discard_widget,
     help_markup,
@@ -206,13 +209,14 @@ class BudgetBar(QWidget):
 
         self._bar = QProgressBar()
         self._bar.setTextVisible(False)
+        self._bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._bar.setFixedHeight(int(theme.metric("space.md")))
         row.addWidget(self._bar, stretch=1)
 
         self._value = QLabel()
         row.addWidget(self._value)
 
-        self._warning = QLabel("⚠")
+        self._warning = warning_link("Budget warning")
         self._warning.setStyleSheet(tinted_style("tint.warning"))
         row.addWidget(self._warning)
         self._warning.setVisible(False)
@@ -316,6 +320,7 @@ class EquipmentSection(HeldRebuild, TitledSection):
         # nothing here that will take it.
         self._groups_host = NodeList("", mime=EQUIPMENT_GROUP_MIME, combinable=False)
         self._groups_host.moveRequested.connect(self._on_group_moved)
+        self._groups_host.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self._groups_host)
 
         # Two ways to acquire gear, side by side because they answer different
@@ -767,7 +772,7 @@ class EquipmentSection(HeldRebuild, TitledSection):
         row.addWidget(grip)
         grip.setVisible(not self._locked)
 
-        title = QLabel(self._category_title(category))
+        title = ElidingLabel(self._category_title(category))
         title.setStyleSheet(BOLD_STYLE)
         row.addWidget(title)
         row.addStretch()
@@ -918,7 +923,8 @@ class EquipmentSection(HeldRebuild, TitledSection):
         host = QWidget()
         row = QHBoxLayout(host)
         row.setContentsMargins(6, 0, 0, 0)
-        label = QLabel("Throttle")
+        label = QLabel("Speed")
+        label.setToolTip("Current speed rank")
         label.setStyleSheet(muted_style())
         row.addWidget(label)
         spin = make_spin_box(
@@ -1010,9 +1016,9 @@ class EquipmentSection(HeldRebuild, TitledSection):
         ``setVisible`` on a *parentless* widget shows it as a momentary top-level window,
         so every child has to be owned before its visibility is set.
         """
-        host = QWidget()
-        layout = QHBoxLayout(host)
-        layout.setContentsMargins(0, 0, 0, 0)
+        host = CardHeader(card)
+        layout = host.title
+        commands = []
 
         grip = DragHandle()
         grip.setToolTip("Drag to reorder this item within its group")
@@ -1020,7 +1026,7 @@ class EquipmentSection(HeldRebuild, TitledSection):
         layout.addWidget(grip)
         grip.setVisible(not self._locked)
 
-        name = QLabel(item.name or "Equipment")
+        name = ElidingLabel(item.name or "Equipment")
         card.set_hint_target(name)
         # On the QFont, never in a stylesheet: a stylesheet font-size outranks the
         # card's own font and would sit out the stowed transition.
@@ -1033,7 +1039,8 @@ class EquipmentSection(HeldRebuild, TitledSection):
         else:
             name.setStyleSheet(BOLD_STYLE)
         name.setFont(font)
-        layout.addWidget(name)
+        layout.addWidget(name, 1)
+        layout = host.flow
 
         # Both halves of what a platform can breach: its effects (a mounted cannon over
         # the wielder's cap) and its bought traits (a fortress made of Toughness), which
@@ -1052,8 +1059,7 @@ class EquipmentSection(HeldRebuild, TitledSection):
             )
         )
         if violations:
-            warning = QLabel("⚠")
-            warning.setStyleSheet(tinted_style("tint.warning"))
+            warning = warning_link("Item warning")
             warning.setToolTip("\n".join(violations))
             layout.addWidget(warning)
 
@@ -1065,7 +1071,6 @@ class EquipmentSection(HeldRebuild, TitledSection):
                 "per-item opt-out of the no-stacking rule."
             )
             layout.addWidget(homerule)
-        layout.addStretch()
 
         unit = self._data.equipment_rules.currency_abbreviation
         cost = QLabel(f"{item_ep_cost(item, self._data, self._character)} {unit}")
@@ -1080,14 +1085,15 @@ class EquipmentSection(HeldRebuild, TitledSection):
         # is drawn as a row of its host's card and is taken off from there.
         if item_attaches_to(item, self._data):
             fit = QPushButton("🔗")
-            fit.setFixedWidth(24)
+            fit.setFixedWidth(int(theme.metric("column.chip-button")))
             fit.setToolTip("Fit this accessory to a weapon")
             fit.clicked.connect(lambda _checked=False, i=item, b=fit: self._attach_menu(i, b))
+            commands.append(fit)
             layout.addWidget(fit)
             fit.setVisible(not self._locked)
 
         edit = QPushButton("✎")
-        edit.setFixedWidth(24)
+        edit.setFixedWidth(int(theme.metric("column.chip-button")))
         # A platform is two editable things at once — the traits it was bought as and
         # the effects it carries (its weapons) — and they are edited in two different
         # places, so its pencil asks which. Ordinary gear has only the one.
@@ -1097,23 +1103,29 @@ class EquipmentSection(HeldRebuild, TitledSection):
         else:
             edit.setToolTip("Edit this item")
             edit.clicked.connect(lambda _checked=False, i=item: self._edit_item(i))
+        commands.append(edit)
         layout.addWidget(edit)
         edit.setVisible(not self._locked)
 
         remove = QPushButton("✕")
-        remove.setFixedWidth(24)
+        remove.setFixedWidth(int(theme.metric("column.chip-button")))
         remove.setToolTip("Remove this item")
         remove.clicked.connect(lambda _checked=False, i=item: self._remove_item(i))
+        commands.append(remove)
         layout.addWidget(remove)
         remove.setVisible(not self._locked)
+        host.finish(commands, self._locked)
         return host
 
     def _edit_menu(self, item: EquipmentItem, anchor: QPushButton) -> None:
         """Traits or effects — the two halves of a platform, each with its own editor."""
         menu = QMenu(anchor)
-        traits = menu.addAction("Traits…")
+        spec = item_platform(item, self._data)
+        category = "Installation" if spec.kind == PLATFORM_INSTALLATION else "Vehicle"
+        menu.addSection(f"{category} · {item.name}")
+        traits = menu.addAction(f"Edit {category.lower()} traits…")
         traits.triggered.connect(lambda _checked=False, i=item: self._edit_platform(i))
-        effects = menu.addAction("Effects…")
+        effects = menu.addAction(f"Edit {category.lower()} effects and weapons…")
         effects.setToolTip("Its weapons and anything else it carries, in the constructor")
         effects.triggered.connect(lambda _checked=False, i=item: self._edit_item(i))
         menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
@@ -1157,7 +1169,7 @@ class EquipmentSection(HeldRebuild, TitledSection):
             row = QWidget()
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
-            name = QLabel(f"⚭ {accessory.name or 'Accessory'}")
+            name = ElidingLabel(f"⚭ {accessory.name or 'Accessory'}")
             name.setStyleSheet(muted_style())
             name.setToolTip("Fitted to this item — its price is counted in the total above.")
             row_layout.addWidget(name)
@@ -1271,11 +1283,15 @@ class EquipmentSection(HeldRebuild, TitledSection):
         layout.setContentsMargins(6, 0, 0, 0)
         layout.setSpacing(0)
         for warning in warnings:
-            label = QLabel(f"⚠ {warning}")
+            label = QLabel(f"Item warning · {warning}")
             label.setWordWrap(True)
             label.setStyleSheet(tinted_style("tint.warning", bold=False))
             label.setToolTip(self._data.equipment_rules.breakage_rule)
             layout.addWidget(label)
+        if not self._simple:
+            detail = warning_link("Breakage details")
+            detail.setToolTip(self._data.equipment_rules.breakage_rule)
+            layout.addWidget(detail, alignment=Qt.AlignmentFlag.AlignLeft)
         return host
 
     def _superseded_block(self, item: EquipmentItem) -> QWidget | None:
@@ -1334,6 +1350,8 @@ class EquipmentSection(HeldRebuild, TitledSection):
         exactly there. The running animation writes it back on every frame, so a
         second click mid-transition resumes rather than snapping.
         """
+        if card.state_label is not None:
+            card.state_label.setText("On" if item.worn else "Off")
         target = 0.0 if item.worn else 1.0
         previous = self._card_off_prev.get(item.id)
         self._card_off[item.id] = target

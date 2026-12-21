@@ -26,14 +26,18 @@ sheet nor the GM window just to be shown.
 
 from __future__ import annotations
 
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -139,12 +143,63 @@ class GeneralPage(SettingsPage):
         column.addWidget(self._build_heading())
         column.addWidget(self._build_dice_layout())
         column.addWidget(self._build_modifier_input())
+        preview = QPushButton("Preview roller at current width…")
+        preview.clicked.connect(self._preview_roller)
+        column.addWidget(preview)
+        hint = QLabel("Compact changes the layout. The mini window button opens a separate view.")
+        hint.setWordWrap(True)
+        column.addWidget(hint)
         column.addStretch()
         column.addWidget(self._build_status())
 
         self._load()
 
     # -- construction ------------------------------------------------------------
+
+    def _preview_roller(self) -> None:
+        from mm_companion.ui.roll_history import RollHistoryPanel
+        from mm_companion.ui.roller.view import DiceRollerView
+
+        # A separate, inert view uses the same layout decisions without
+        # borrowing a live roller, its pending check or its keyboard focus.
+        host = self.window().parentWidget()
+        source = host.findChild(DiceRollerView) if host else None
+        dialog = QDialog(self)
+        layout = QVBoxLayout(dialog)
+        scroll = QScrollArea()
+        view = DiceRollerView(history=RollHistoryPanel())
+        scroll.setWidget(view)
+        view.set_layout(self._chosen())
+        view.panel.set_modifier_input(self._modifier_input.currentData())
+        view.panel.set_modifier_split(self._modifier_split.isChecked())
+        live = source is not None and source.isVisible()
+        if live:
+            spec = source.panel.current_spec()
+            if spec:
+                view.panel.prepare_spec(spec)
+            view.panel.set_dc(source.panel.dc())
+            view.panel.add_bonus(source.panel.adjustment())
+        size = source.size() if live else view.sizeHint()
+        view.resize(size)
+        view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        for child in view.findChildren(QWidget):
+            child.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # Disable keyboard shortcuts too without dimming the preview.
+        from PySide6.QtGui import QShortcut
+
+        for shortcut in view.findChildren(QShortcut):
+            shortcut.setEnabled(False)
+        layout.addWidget(
+            QLabel(
+                f"{view.width()} × {view.height()} · "
+                + ("current roller" if live else "sample roller")
+            )
+        )
+        layout.addWidget(scroll)
+        dialog.setWindowTitle("Roller preview")
+        dialog.resize((size + QSize(60, 90)).boundedTo(self.screen().availableSize() * 0.8))
+        dialog.exec()
+        dialog.deleteLater()
 
     def _build_notifications(self) -> QWidget:
         panel = QWidget()
@@ -242,7 +297,17 @@ class GeneralPage(SettingsPage):
             self._buttons.addButton(button)
             self._choices[layout] = button
             button.setToolTip(help_tooltip(description))
-            stack.addWidget(with_help(button, description))
+            diagram = {
+                storage.DICE_LAYOUT_AUTO: "Controls ↓ Die ↓ History   ↔   Controls | Die | History",
+                storage.DICE_LAYOUT_COMPACT: "Controls   /   Quick rolls | Die   /   History",
+                storage.DICE_LAYOUT_EXTENDED: "Controls + Die | History   ·   stacks when narrow",
+            }
+            row = QHBoxLayout()
+            row.addWidget(with_help(button, description))
+            sketch = QLabel(diagram[layout])
+            sketch.setWordWrap(True)
+            row.addWidget(sketch, 1)
+            stack.addLayout(row)
         # A "Saved." line left standing over a choice that has since moved is a lie
         # about the state of the settings file, so the line goes the moment the
         # answer changes.

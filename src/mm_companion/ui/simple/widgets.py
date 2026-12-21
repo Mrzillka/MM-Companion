@@ -132,8 +132,6 @@ class StatBox(QFrame):
     def __init__(self, caption: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("simpleStat")
-        width = int(theme.metric("simple.value-box"))
-        self.setFixedWidth(width)
         layout = QVBoxLayout(self)
         pad = int(theme.metric("space.xs"))
         layout.setContentsMargins(pad, pad, pad, pad)
@@ -158,6 +156,10 @@ class StatBox(QFrame):
         layout.addLayout(value_row)
         layout.addWidget(self._note)
         self._note.hide()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        # Let the flow wrap a long caption instead of clipping it inside a fixed box.
+        return super().sizeHint().expandedTo(QSize(int(theme.metric("simple.value-box")), 0))
 
     def set_value(
         self,

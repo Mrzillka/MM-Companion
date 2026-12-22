@@ -36,6 +36,7 @@ class CharacterSummary:
     power_level: int
     image_path: str | None = None
     path: Path | None = None
+    aliases: tuple[str, ...] = ()
 
 
 def display_name(character: Character) -> str:
@@ -205,6 +206,7 @@ def list_saved_characters(
                 power_level=power_level,
                 image_path=character.image_path,
                 path=file,
+                aliases=tuple(str(character.profile.get(key, "")) for key in _NAME_FIELDS),
             )
         )
     summaries.sort(key=lambda s: s.name.lower())

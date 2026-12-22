@@ -21,6 +21,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QLabel,
     QLineEdit,
     QMenu,
     QTreeWidget,
@@ -98,6 +99,17 @@ class EquipmentPickerDialog(QDialog):
         layout.addWidget(self._tree, stretch=1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        self._match = QLabel()
+        self._match.setWordWrap(True)
+        self._match.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self._match)
+        self._add = buttons.addButton("Add selected", QDialogButtonBox.ButtonRole.ActionRole)
+        self._clear = buttons.addButton("Clear filter", QDialogButtonBox.ButtonRole.ResetRole)
+        self._clear.clicked.connect(self._filter.clear)
+        self._add.clicked.connect(lambda: self._choose(self._tree.currentItem()))
+        for button in buttons.buttons():
+            button.setAutoDefault(False)
+        self._tree.currentItemChanged.connect(self._sync_selection)
         buttons.rejected.connect(self.close)
         layout.addWidget(buttons)
 
@@ -148,14 +160,34 @@ class EquipmentPickerDialog(QDialog):
 
     # -- choosing ------------------------------------------------------------
 
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (
+            self._tree.hasFocus() or self._filter.hasFocus()
+        ):
+            self._add.click()
+            return
+        super().keyPressEvent(event)
+
+    def _sync_selection(self) -> None:
+        item = self._tree.currentItem()
+        entry = item.data(0, ENTRY_ROLE) if item and not item.isHidden() else None
+        self._add.setEnabled(isinstance(entry, EquipmentEntry))
+        detail = ""
+        if self._add.isEnabled():
+            words = self._filter.text().lower().split()
+            if any(word not in entry.name.lower() for word in words):
+                detail = f"{item.parent().text(0)} · {entry.description or item.text(1)}"
+        self._match.setText(detail)
+        self._match.setVisible(bool(detail))
+
     def _choose(self, item: QTreeWidgetItem | None) -> None:
-        entry = None if item is None else item.data(0, ENTRY_ROLE)
+        entry = None if item is None or item.isHidden() else item.data(0, ENTRY_ROLE)
         if isinstance(entry, EquipmentEntry):
             self.entryChosen.emit(entry)
 
     def _show_row_menu(self, pos) -> None:
         item = self._tree.itemAt(pos)
-        entry = None if item is None else item.data(0, ENTRY_ROLE)
+        entry = None if item is None or item.isHidden() else item.data(0, ENTRY_ROLE)
         if not isinstance(entry, EquipmentEntry):
             return
         menu = QMenu(self._tree)
@@ -173,6 +205,7 @@ class EquipmentPickerDialog(QDialog):
         what it does rather than by what it is called.
         """
         words = text.lower().split()
+        first = None
         for index in range(self._tree.topLevelItemCount()):
             group = self._tree.topLevelItem(index)
             shown = 0
@@ -183,5 +216,19 @@ class EquipmentPickerDialog(QDialog):
                 haystack = f"{child.text(0)} {child.text(1)} {group.text(0)} {description}".lower()
                 matches = all(word in haystack for word in words)
                 child.setHidden(not matches)
+                if matches and first is None:
+                    first = child
                 shown += int(matches)
             group.setHidden(shown == 0)
+        current = self._tree.currentItem()
+        if not current or current.isHidden() or not current.parent():
+            self._tree.setCurrentItem(first)
+        self._sync_selection()
+        self._clear.setVisible(bool(text))
+        if first is None:
+            self._match.setText(
+                "No matches. Clear the filter to see all equipment."
+                if text
+                else "No equipment installed."
+            )
+            self._match.show()

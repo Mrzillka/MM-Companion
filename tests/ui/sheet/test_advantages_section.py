@@ -9,6 +9,8 @@ from mm_companion.core.character import AdvantageSelection, Character
 from mm_companion.core.data_loader import load_game_data
 from mm_companion.core.powers import Power
 from mm_companion.ui.sections.advantages import (
+    COL_DESCRIPTION,
+    COL_USES,
     SORT_MANUAL,
     SORT_NAME,
     SORT_RANK,
@@ -16,6 +18,7 @@ from mm_companion.ui.sections.advantages import (
     AdvantagesSection,
     name_max_width,
 )
+from mm_companion.ui.sections.row_table import build_row_menu, remove_contributor
 
 
 def _section(selections: list[AdvantageSelection]) -> AdvantagesSection:
@@ -460,3 +463,34 @@ def test_the_remove_button_takes_off_the_selected_row(qapp: QApplication) -> Non
 
     assert section._character.advantages == []
     assert not section._remove_button.isEnabled()
+
+
+def test_narrow_picker_row_details_and_removal_survive_resize(qapp):
+    section = _section([AdvantageSelection("Luck", 2)])
+    section.resize(240, 500)
+    section.show()
+    _pick(section, "Assessment")
+    for _ in range(6):
+        qapp.processEvents()
+    add = section._advantage_add_button
+    assert section.rect().contains(add.mapTo(section, add.rect().bottomRight()))
+    add.click()
+    table, row, picked = section._row_refs[-1]
+    table.selectRow(row)
+    assert table.isColumnHidden(COL_DESCRIPTION)
+    assert not table.isColumnHidden(COL_USES)
+    assert table.item(row, COL_DESCRIPTION).text() in section._details.text()
+    assert section._details.isVisible() and section._remove_button.isHidden()
+    section._advantage_combo.setEditText("search in progress")
+    for width in (960, 240):
+        section.resize(width, 500)
+        for _ in range(6):
+            qapp.processEvents()
+        assert section._selected is picked
+        assert section._advantage_combo.currentText() == "search in progress"
+        assert section._tables[0].isColumnHidden(COL_DESCRIPTION) == (width == 240)
+    table, row, _ = section._row_refs.find(picked)
+    remove = remove_contributor(section._remove_label, section._remove_row)
+    menu = build_row_menu(table, row, (remove,))
+    next(a for a in menu.actions() if a.text().startswith("Remove")).trigger()
+    assert _names(section) == ["Luck"]

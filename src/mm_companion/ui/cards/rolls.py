@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import QEnterEvent, QMouseEvent
@@ -21,9 +22,12 @@ from mm_companion.core.rules import KIND_AREA, PinRef, RollSpec, TemporaryMark, 
 from mm_companion.ui import theme
 from mm_companion.ui.attack_targets import add_target_actions, targets_for
 from mm_companion.ui.cards.card import card_ancestors_of, hand_back_highlight
-from mm_companion.ui.sections.stat_table import PinMenuState
+from mm_companion.ui.control_icons import control_icon
 from mm_companion.ui.stat_mark import StatMark
 from mm_companion.ui.widgets import tinted_style
+
+if TYPE_CHECKING:
+    from mm_companion.ui.sections.stat_table import PinMenuState
 
 
 def split_roll_label(spec: RollSpec) -> tuple[str, str]:
@@ -76,6 +80,7 @@ class RollLine(QFrame):
         self._hovered = False
         self._press: QPoint | None = None
         if rollable:
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._restyle()
 
@@ -104,7 +109,21 @@ class RollLine(QFrame):
         ]
         if self._hovered:
             rules.append(f"background: {theme.wash('accent.dice', 0.10)};")
-        self.setStyleSheet(f"#{self.objectName()} {{ {' '.join(rules)} }}")
+        self.setStyleSheet(
+            f"#{self.objectName()} {{ {' '.join(rules)} }}"
+            f"#{self.objectName()}:focus {{ border-color: {theme.color('focus.ring')}; }}"
+        )
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self._rollable and event.key() in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Space,
+        ):
+            if not event.isAutoRepeat():
+                self.clicked.emit()
+            return
+        super().keyPressEvent(event)
 
     def _set_hovered(self, hovered: bool) -> None:
         hovered = hovered and self._rollable
@@ -202,6 +221,9 @@ class RollsFooter(QWidget):
         marks: Mapping[str, TemporaryMark] | None = None,
     ) -> None:
         super().__init__(parent)
+        # Section registration imports the shared card package.
+        from mm_companion.ui.sections.stat_table import PinMenuState
+
         self._pins = pins or PinMenuState()
         self._pin_ref = pin_ref
         self._simple = simple
@@ -254,14 +276,18 @@ class RollsFooter(QWidget):
         glyph_width = int(theme.metric("column.roll-button"))
 
         if rollable:
+            row.setAccessibleName(f"Roll {spec.label}")
             row.setToolTip(spec.hint or f"Roll {spec.label}")
             if spec.kind == KIND_AREA:
                 row.clicked.connect(lambda s=spec: self.areaRequested.emit(s.trait_key))
             else:
                 row.clicked.connect(lambda s=spec: self.rollRequested.emit(s))
-            glyph = QLabel("🎲")
+            glyph = QLabel()
+            glyph.setObjectName("rollGlyph")
+            edge = glyph.fontMetrics().height()
+            glyph.setPixmap(control_icon(glyph, "roll").pixmap(edge, edge))
             glyph.setFixedWidth(glyph_width)
-            glyph.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+            glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
             line.addWidget(glyph)
         else:
             # No die, but the same indent, so the lines read as one column.

@@ -201,16 +201,13 @@ DEFAULT_SETTINGS: dict[str, object] = {
             {"kind": "initiative"},
             {"kind": "skill", "key": "Perception"},
         ],
-        # A creature's whole defensive line, then what it hits with: the rank of
-        # its first Damage (read — it sets the save) and that power's attack bonus
-        # (rolled — the chip clicked when it swings). Six, because the NPC card lays
-        # its pins out as a grid two rows of three deep rather than a strip.
+        # A creature's defensive line, then its first Damage attack. The pin's hint
+        # shows the effect rank and the save it forces.
         "npc": [
             {"kind": "resistance", "key": "DEF"},
             {"kind": "resistance", "key": "TOUGHNESS"},
             {"kind": "resistance", "key": "WILL"},
             {"kind": "resistance", "key": "FORTITUDE"},
-            {"kind": "effect", "select": "first_damage"},
             {"kind": "power", "select": "first_damage"},
         ],
     },

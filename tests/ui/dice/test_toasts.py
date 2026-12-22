@@ -113,6 +113,31 @@ def test_a_notice_floats_over_the_window_rather_than_taking_a_row(qapp) -> None:
     assert not card.isHidden()
 
 
+@pytest.mark.parametrize("corner", storage.TOAST_CORNERS)
+def test_notices_avoid_the_die_and_coalesce_repeats(qapp, workspace, corner):
+    storage.set_roll_notification_corner(corner)
+    host = QWidget()
+    host.resize(640, 380)
+    die = QWidget(host)
+    die.setObjectName("dieButton")
+    die.setGeometry(
+        495 if corner.endswith("right") else 10,
+        235 if corner.startswith("bottom") else 10,
+        135,
+        135,
+    )
+    host.show()
+    stack = ToastStack(host)
+    first = stack.message("Connected")
+    assert stack.message("Connected") is first
+    stack.message("Scene updated")
+    qapp.processEvents()
+    assert len(stack.cards()) == 2
+    assert host.rect().contains(stack.geometry())
+    assert not stack.geometry().intersects(die.geometry())
+    host.hide()
+
+
 def test_a_one_off_message_goes_away_for_good(qapp) -> None:
     host = QWidget()
     host.resize(500, 300)

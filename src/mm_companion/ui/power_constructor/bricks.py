@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QMimeData, Qt, QTimer
+from PySide6.QtCore import QMimeData, Qt, QTimer, Signal
 from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +29,8 @@ class BrickWidget(QFrame):
     tooltip, so what an effect or modifier actually *does* is one hover away without
     the palette turning into a wall of prose.
     """
+
+    addRequested = Signal(str, str)
 
     def __init__(
         self,
@@ -61,6 +64,10 @@ class BrickWidget(QFrame):
         name.setStyleSheet(BOLD_STYLE)
         header.addWidget(name)
         header.addStretch()
+        add = QPushButton("Add")
+        add.setAccessibleName(f"Add {title}")
+        add.clicked.connect(lambda: self.addRequested.emit(mime, payload))
+        header.addWidget(add)
         if flat:
             # A flat modifier costs a one-time add/subtract rather than per rank.
             badge = QLabel("flat")

@@ -57,6 +57,7 @@ from mm_companion.ui.npc_window import NPCWindow
 from mm_companion.ui.widgets import (
     discard_widget,
     enclosing_scroll_areas,
+    no_reentry,
     resurface,
 )
 
@@ -180,6 +181,10 @@ class GMNpcBoardMixin:
                 continue
             drawn.add(name)
             self._npc_flow.addWidget(self._build_npc_card(name))
+        for name in previous.keys() - self._npc_state.keys():
+            picker = self._pin_pickers.get(_npc_key(name))
+            if picker is not None:
+                picker.close()
         self._no_npcs.setVisible(not self._npc_state)
         self._sync_card_widths()
         self._refresh_collapse_all()
@@ -231,6 +236,7 @@ class GMNpcBoardMixin:
         card.aim_targets = lambda n=name: self._aim_targets_for(n)
         card.attackRequested.connect(self._aim_from_card)
         entry.card = card
+        self._sync_pin_views(_npc_key(name), entry.character)
         return card
 
     def _ordered_npcs(self) -> list[str]:
@@ -705,6 +711,7 @@ class GMNpcBoardMixin:
         self._sync_card_widths()
         self._refresh_collapse_all()
 
+    @no_reentry
     def _sync_card_widths(self) -> None:
         """Give every card in a block one width: the widest any card asked for,
         capped at what the block can actually give it.
@@ -780,7 +787,12 @@ class GMNpcBoardMixin:
         if area.verticalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff:
             bar = area.verticalScrollBar().sizeHint().width()
         width = area.width() - 2 * area.frameWidth() - bar
-        return max(0, width - inset)
+        # The section itself also has a layout inset. The viewport includes it.
+        section = area.widget()
+        if section and section.layout():
+            outer = section.layout().contentsMargins()
+            inset += outer.left() + outer.right()
+        return max(1, width - inset)
 
     def _refresh_collapse_all(self) -> None:
         """Restate the button from the board — a caption that lies is worse than none."""

@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -230,10 +231,10 @@ class HostOptionsForm(QWidget):
         self._tunnel_row = _FormRow(method_form, "Tunnel address", self._tunnel_edit)
         layout.addLayout(method_form)
 
-        # An "Advanced" group, unchecked (so its body is greyed) by default: the port
+        # The player connection details start collapsed. The port
         # and a relay address are for the rare table that needs them, out of the way
         # of the one question that matters above.
-        advanced = QGroupBox("Advanced")
+        advanced = QGroupBox("Player connection options")
         advanced.setCheckable(True)
         advanced.setChecked(False)
         advanced_form = QFormLayout(advanced)
@@ -244,6 +245,13 @@ class HostOptionsForm(QWidget):
         self._relay_edit.setPlaceholderText("e.g. relay.example.net — a relay to fall back to")
         advanced_form.addRow("Relay address", self._relay_edit)
         layout.addWidget(advanced)
+
+        def reveal(show):
+            for i in range(advanced_form.count()):
+                advanced_form.itemAt(i).widget().setVisible(show)
+
+        advanced.toggled.connect(reveal)
+        reveal(False)
 
         self._method.idToggled.connect(lambda *_: self._sync_method())
         self._sync_method()
@@ -258,7 +266,7 @@ class HostOptionsForm(QWidget):
         # Re-fit the enclosing dialog now that a row appeared or vanished, or the
         # freed/needed space would leave the layout stale and the fields overlapping.
         window = self.window()
-        if window is not None:
+        if window is not None and not isinstance(window, GMSessionLaunchDialog):
             window.adjustSize()
 
     def persist_relay(self) -> None:
@@ -600,7 +608,6 @@ class GMSessionLaunchDialog(QDialog):
         self.setWindowTitle("Open GM Mode")
         # Wide enough that the session table's four columns and the connection
         # options' explanatory prose both read without wrapping into a column.
-        self.setMinimumWidth(700)
         self.resize(700, 620)
         self._chosen_id: str | None = None
         self._summaries: list[store.SessionSummary] = []
@@ -615,9 +622,19 @@ class GMSessionLaunchDialog(QDialog):
         self._server_address = ""
         self._server_state = SERVER_OFFLINE
 
-        layout = QVBoxLayout(self)
-        layout.addWidget(self._build_server_box())
-        self._list_caption = QLabel("Continue a previous session, or start a new one:")
+        outer = QVBoxLayout(self)
+        self._location = QLabel("This computer · New session")
+        self._location.setWordWrap(True)
+        outer.addWidget(self._location)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+        server = self._build_server_box()
+        self._list_caption = QLabel()
         layout.addWidget(self._list_caption)
 
         self._table = QTableWidget(0, 4)
@@ -655,15 +672,15 @@ class GMSessionLaunchDialog(QDialog):
         layout.addWidget(self._form_rule)
         self._form = HostOptionsForm(self)
         layout.addWidget(self._form)
-
+        layout.addWidget(server)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Open")
+        self._open = buttons.button(QDialogButtonBox.StandardButton.Ok)
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
+        outer.addWidget(buttons)
+        self._sync_mode()
         self._reload()
         self._show_server_state(SERVER_OFFLINE)
         # Connect on open for a GM who already uses a server, so they are not
@@ -723,7 +740,7 @@ class GMSessionLaunchDialog(QDialog):
         form.addRow("", self._server_status)
         outer.addLayout(form)
 
-        self._operator_box = QGroupBox("Advanced — I run this server")
+        self._operator_box = QGroupBox("Server operator options")
         self._operator_box.setCheckable(True)
         self._operator_box.setChecked(bool(secret))
         operator_form = QFormLayout(self._operator_box)
@@ -734,6 +751,9 @@ class GMSessionLaunchDialog(QDialog):
         )
         operator_form.addRow("Operator secret", self._secret_field)
         outer.addWidget(self._operator_box)
+        for widget in (self._secret_field, operator_form.labelForField(self._secret_field)):
+            self._operator_box.toggled.connect(widget.setVisible)
+            widget.setVisible(bool(secret))
         return box
 
     def _toggle_connection(self) -> None:
@@ -941,6 +961,17 @@ class GMSessionLaunchDialog(QDialog):
         else:
             caption = "Your sessions on this server — players can join whether or not you are here:"
         self._list_caption.setText(caption)
+        self._update_location()
+
+    def _update_location(self) -> None:
+        site = self._server_address if self._on_server else "This computer"
+        mode = f"Resume {self._selected_name()}" if self._selected_id() else "New session"
+        if self._on_server and not self._selected_id():
+            mode = "Select or create a session"
+        self._location.setTextFormat(Qt.TextFormat.PlainText)
+        self._location.setText(f"{site} · {mode}")
+        self._open.setText("Open server session" if self._on_server else "Start local session")
+        self._open.setEnabled(not self._on_server or bool(self._selected_id()))
 
     # -- what the caller reads back ----------------------------------------
 
@@ -993,13 +1024,18 @@ class GMSessionLaunchDialog(QDialog):
         if not self._on_server:
             self._summaries = store.list_sessions()
         self._table.setRowCount(len(rows))
+        self._table.setVisible(bool(rows))
+        self._list_caption.setVisible(bool(rows))
         for row, cells in enumerate(rows):
             for col, text in enumerate(cells[:4]):
                 item = QTableWidgetItem(text)
                 item.setData(Qt.ItemDataRole.UserRole, cells[4])
                 self._table.setItem(row, col, item)
+        self._new_button.setVisible(bool(rows) or self._on_server)
+        self._delete_button.setVisible(bool(rows))
         self._delete_button.setEnabled(bool(rows))
         self._rename_button.setEnabled(bool(rows))
+        self._update_location()
 
     def _selected_id(self) -> str | None:
         rows = self._table.selectionModel().selectedRows()
@@ -1028,6 +1064,7 @@ class GMSessionLaunchDialog(QDialog):
         """Continuing a session pre-fills the host form with its name."""
         if not self._on_server:
             self._form.set_name(self._selected_name())
+        self._update_location()
 
     def _start_new(self) -> None:
         """Start a fresh session.

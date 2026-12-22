@@ -7,7 +7,7 @@ pointed at ``tmp_path``, and private attributes read directly.
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QScrollArea
 
 from mm_companion.core import storage
 from mm_companion.ui import theme
@@ -86,6 +86,36 @@ def test_a_caller_can_say_which_page_to_open_on(qapp) -> None:
     window = SettingsWindow(page="GM Mode")
 
     assert window._stack.currentWidget().title == "GM Mode"
+
+
+def test_settings_can_scroll_on_a_short_screen_without_losing_apply(window, qapp):
+    window.resize(720, 400)
+    window.show()
+    qapp.processEvents()
+    assert window.width() <= 720 and window.height() <= 400
+    assert window._apply_button.visibleRegion().boundingRect() == window._apply_button.rect()
+    area = window.findChild(QScrollArea, "settingsPages")
+    assert area.verticalScrollBar().maximum() > 0
+    area.verticalScrollBar().setValue(area.verticalScrollBar().maximum())
+    window._nav.setCurrentRow(1)
+    assert area.verticalScrollBar().value() == 0
+
+
+@pytest.mark.parametrize("close", [True, False])
+def test_a_refused_save_keeps_the_page_and_its_error_visible(window, monkeypatch, close):
+    page = window._pages[-1]
+    monkeypatch.setattr(page, "is_dirty", lambda: True)
+    monkeypatch.setattr(page, "save", lambda: None)
+    monkeypatch.setattr(window, "_prompt_save", lambda _: True)
+    window.show()
+    if close:
+        window.close()
+    else:
+        window._ok()
+    assert window.isVisible()
+    assert window._stack.currentWidget() is page
+    assert window._dirty_timer.isActive()
+    window._cancel()
 
 
 def test_an_unknown_page_name_falls_back_to_the_first(qapp) -> None:
@@ -204,6 +234,28 @@ def test_picking_a_preset_persists_it_at_once(page) -> None:
     assert theme.color("accent") == "#5b9ee0"
 
 
+def test_declining_to_discard_keeps_the_actual_draft(page, monkeypatch):
+    theme_id = custom_theme(page)
+    page._editor._set_color("accent", "#010203")
+    page._preview_now()
+    say(monkeypatch, QMessageBox.StandardButton.No)
+    pick(page, "slate-dark")
+
+    assert page._picker.currentData() == theme_id
+    assert page.is_dirty()
+    assert page._editor.draft().colors["accent"] == theme.color("accent") == "#010203"
+    assert page._revert_button.isEnabled()
+
+
+def test_applying_before_the_preview_timer_fires_cancels_the_preview(page):
+    custom_theme(page)
+    page._editor._set_color("accent", "#010203")
+    assert page._preview_timer.isActive()
+    page.save()
+    assert not page._preview_timer.isActive()
+    assert theme.preview_theme() is None
+
+
 def test_the_filter_box_narrows_the_form(page) -> None:
     """Sixty-odd rows is a long scroll; the box above them is how you skip it."""
     page._filter_field.setText("accent")
@@ -317,6 +369,7 @@ def test_flipping_to_styled_borrows_surfaces_from_a_shipped_preset(page, monkeyp
     draft = page._editor.draft()
     assert draft.chrome.mode == "styled"
     assert theme.is_literal_color(draft.colors["surface.window"])
+    assert draft.colors["text.muted"] == theme.available_themes()["slate-dark"].colors["text.muted"]
     assert draft.colors["accent"] == "#4488cf"  # its own accent, not Slate Dark's
 
 
@@ -356,3 +409,24 @@ def test_a_theme_shadowing_a_built_in_offers_to_revert(page, monkeypatch) -> Non
     page._delete()
 
     assert theme.available_themes()["classic"].name == "Classic"
+
+
+def test_page_picker_keeps_the_page_and_draft_without_a_horizontal_bar(window, qapp):
+    from PySide6.QtWidgets import QScrollArea
+
+    window.show()
+    window._nav.setCurrentRow(0)
+    general = window._pages[0]
+    general._modifier_split.toggle()
+    scroll = window.findChild(QScrollArea, "settingsPages")
+    for width in (768, 520, 1024):
+        window.resize(width, 560)
+        qapp.processEvents()
+        assert window._picker.isVisible() == (width < 800)
+        for i in range(len(window._pages)):
+            window._picker.setCurrentIndex(i)
+            qapp.processEvents()
+            assert window._stack.currentIndex() == i
+            assert scroll.horizontalScrollBar().maximum() == 0
+    assert general.is_dirty()
+    general.discard()

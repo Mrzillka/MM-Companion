@@ -82,6 +82,7 @@ class GMPlayersMixin:
 
         for player_id in [p for p in self._cards if p not in seen]:
             self._drop_card(player_id)
+        self._cards_container.setVisible(bool(self._cards))
         self._no_players.setVisible(not self._cards)
         self._sync_card_widths()
         self._sync_scene_players(seen, connected)
@@ -151,6 +152,7 @@ class GMPlayersMixin:
         card = self._cards.get(player_id)
         if card is not None:
             card.set_character(character)
+            self._sync_pin_views(_player_key(player_id), card.character)
         self._snapshots[player_id] = character
         # An Impress being set up reads this player's resist options off the same
         # snapshot, so a sheet that just changed must not leave it on stale numbers.
@@ -359,4 +361,5 @@ class GMPlayersMixin:
         for player_id in list(self._cards):
             self._drop_card(player_id)
         self._snapshots.clear()
+        self._cards_container.hide()
         self._no_players.setVisible(True)

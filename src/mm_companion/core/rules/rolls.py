@@ -1738,6 +1738,13 @@ def power_rolls(power: Power, char: Character | None, game_data: GameData) -> li
     would have, and each save is still listed after its own effect.
     """
 
+    return [spec for _, spec in power_roll_entries(power, char, game_data)]
+
+
+def power_roll_entries(
+    power: Power, char: Character | None, game_data: GameData
+) -> list[tuple[tuple[int, ...], RollSpec]]:
+    """The ordered rolls and the effect indices each belongs to, including Linked checks."""
     multi = len(power.effects) > 1
     prefixes: list[str] = []
     for effect in power.effects:
@@ -1759,17 +1766,18 @@ def power_rolls(power: Power, char: Character | None, game_data: GameData) -> li
     for attack in linked_attacks(power, game_data, char):
         for index in attack.indices:
             shared[index] = attack
-    specs: list[RollSpec] = []
+    entries: list[tuple[tuple[int, ...], RollSpec]] = []
     for index, part in enumerate(parts):
-        specs.extend(part.required)
+        entries.extend(((index,), spec) for spec in part.required)
         attack = shared.get(index)
         if attack is None:
             if part.check is not None:
-                specs.append(part.check)
+                entries.append(((index,), part.check))
         elif index == attack.indices[0]:
-            specs.append(_linked_check(power, attack, parts, prefixes, char, game_data))
-        specs.extend(part.after)
-    return specs
+            check = _linked_check(power, attack, parts, prefixes, char, game_data)
+            entries.append((attack.indices, check))
+        entries.extend(((index,), spec) for spec in part.after)
+    return entries
 
 
 def improvised_rolls(

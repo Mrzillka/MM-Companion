@@ -17,8 +17,8 @@
     "surface.field": "#fffdf8",
 
     "text.primary": "#33291d",
-    "text.muted": "#7a6b57",
-    "text.muted.rich": "#7a6b57",
+    "text.muted": "#6c5d49",
+    "text.muted.rich": "#6c5d49",
     "text.on-badge": "#fffdf8",
 
     "border.block": "#c3b699",
@@ -30,18 +30,18 @@
     "accent.dice": "#7a5230",
     "scene.enemy": "#a33232",
     "scene.friendly": "#2f6b3c",
-    "scene.neutral": "#8a6516",
+    "scene.neutral": "#78560e",
     "scene.player": "#2f5d8a",
     "tint.better": "#2f6b3c",
     "tint.worse": "#a33232",
-    "tint.warning": "#8a6516",
+    "tint.warning": "#78560e",
     "tint.homerule": "#8a5a2b",
 
     "badge.extra": "#2f6b3c",
     "badge.flaw": "#a33232",
-    "badge.flat": "#7a6b57",
+    "badge.flat": "#6c5d49",
     "badge.role.base": "#3a5f8a",
-    "badge.role.alternate": "#8a6516",
+    "badge.role.alternate": "#78560e",
     "badge.role.linked": "#2f6b3c",
 
     "drop.indicator": "#8a5a2b",

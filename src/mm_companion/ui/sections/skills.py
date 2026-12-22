@@ -44,13 +44,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import NamedTuple
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QResizeEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSpinBox,
@@ -88,6 +89,7 @@ from mm_companion.core.rules import (
 )
 from mm_companion.ui import theme
 from mm_companion.ui.lock import set_widget_locked
+from mm_companion.ui.reflow import SHED_HYSTERESIS
 from mm_companion.ui.sections.column_flow import ColumnFlowPanels, even_split
 from mm_companion.ui.sections.row_table import (
     SORT_MANUAL,
@@ -113,7 +115,7 @@ from mm_companion.ui.sections.stat_table import (
 from mm_companion.ui.sections.titled_section import TitledSection
 from mm_companion.ui.stat_mark import install_mark_delegate, mark_item
 from mm_companion.ui.wheel_guard import guard_wheel
-from mm_companion.ui.widgets import make_spin_box, readonly_item
+from mm_companion.ui.widgets import ElidingLabel, make_spin_box, no_reentry, readonly_item
 
 RANK_MIN, RANK_MAX = 0, 20
 COL_NAME, COL_UNTRAINED, COL_ABILITY, COL_ABILITY_RANK, COL_RANKS, COL_MODS, COL_TOTAL = range(7)
@@ -207,6 +209,58 @@ class SkillRow(NamedTuple):
     #: used) reaches every cell without re-deriving it.
     table: QTableWidget | None = None
     row: int = -1
+
+
+class _FocusHeader(QWidget):
+    """Keep the skill's name visible when both edit buttons won't fit."""
+
+    folded = Signal(bool)
+
+    def __init__(self, skill: Skill, section: SkillsSection) -> None:
+        super().__init__()
+        self._name = ElidingLabel(skill.name)
+        self._more = QPushButton("Add")
+        self._more.setToolTip(f"{skill.name} actions")
+        self._more.setAccessibleName(self._more.toolTip())
+        menu = QMenu(self._more)
+        self._more.setMenu(menu)
+        self._buttons = []
+        row = QHBoxLayout(self)
+        gap = int(theme.metric("space.sm"))
+        row.setContentsMargins(gap, 0, 0, 0)
+        row.setSpacing(gap)
+        row.addWidget(self._name, 1)
+        for text, callback in (
+            ("Add focus…", section._add_focus),
+            ("Add specialization…", section._add_specialization),
+        ):
+            button = QPushButton(text)
+            self._buttons.append(button)
+            row.addWidget(button)
+            action = menu.addAction(text)
+            action.triggered.connect(lambda _=False, fn=callback: fn(skill))
+            button.clicked.connect(action.trigger)
+        row.addWidget(self._more)
+        self._more.hide()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        # A spanned cell's own minimum would prevent the resize that folds it.
+        return QSize(0, max(b.sizeHint().height() for b in [self._more, *self._buttons]))
+
+    @no_reentry
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        row = self.layout()
+        needed = self._name.fontMetrics().horizontalAdvance(self._name.text())
+        needed += sum(b.sizeHint().width() for b in self._buttons)
+        needed += row.contentsMargins().left() + 2 * row.spacing()
+        folded = not self._more.isHidden()
+        narrow = self.width() < needed + (SHED_HYSTERESIS if folded else 0)
+        if narrow != folded:
+            for button in self._buttons:
+                button.setVisible(not narrow)
+            self._more.setVisible(narrow)
+            self.folded.emit(narrow)
 
 
 class SkillsSection(ColumnFlowPanels, TitledSection):
@@ -466,6 +520,14 @@ class SkillsSection(ColumnFlowPanels, TitledSection):
     # -- data-driven rebuild -------------------------------------------------
 
     def _rebuild(self) -> None:
+        selected = next(
+            (
+                entry.key
+                for entry in self._row_refs
+                if entry.table.currentRow() == entry.row and entry.table.selectedIndexes()
+            ),
+            None,
+        )
         self._rows.clear()
         self._editable_spins.clear()
         self._row_refs.clear()
@@ -491,6 +553,8 @@ class SkillsSection(ColumnFlowPanels, TitledSection):
         # wrapped rows any earlier fits them to a column wider than they get.
         for table in self._tables:
             table.remeasure_wrapped_rows()
+        if selected is not None and (entry := self._row_refs.find(selected)) is not None:
+            entry.table.setCurrentCell(entry.row, COL_TOTAL)
 
     def _split_blocks(self, skills: list[Skill], count: int) -> list[list[Skill]]:
         """Divide *skills* into *count* ordered groups of near-equal height.
@@ -696,18 +760,8 @@ class SkillsSection(ColumnFlowPanels, TitledSection):
             table.setItem(row, COL_NAME, readonly_item(skill.name))
             return
 
-        add_focus = QPushButton("Add focus…")
-        add_focus.clicked.connect(lambda _=False, s=skill: self._add_focus(s))
-        add_spec = QPushButton("Add specialization…")
-        add_spec.clicked.connect(lambda _=False, s=skill: self._add_specialization(s))
-        host = QWidget()
-        hbox = QHBoxLayout(host)
-        hbox.setContentsMargins(4, 0, 0, 0)
-        hbox.setSpacing(4)
-        hbox.addWidget(QLabel(skill.name))
-        hbox.addWidget(add_focus)
-        hbox.addWidget(add_spec)
-        hbox.addStretch()
+        host = _FocusHeader(skill, self)
+        host.folded.connect(lambda narrow: self._focus_labels(table, skill, narrow))
         # Spanned across **every** column, the skill's name included, and that is the
         # point rather than a tidiness: a ``ResizeToContents`` column measures a
         # spanned cell widget as if it were that column's own content, so parking the
@@ -717,6 +771,16 @@ class SkillsSection(ColumnFlowPanels, TitledSection):
         # so it is the one column a wide widget cannot distort.
         table.setSpan(row, COL_NAME, 1, len(HEADERS))
         table.setCellWidget(row, COL_NAME, host)
+
+    def _focus_labels(self, table: QTableWidget, skill: Skill, narrow: bool) -> None:
+        # Under a compact heading the qualifier alone identifies the focus.
+        # The tooltip and roll payload always keep its fully qualified name.
+        for entry in self._row_refs:
+            key = entry.key
+            if entry.table is table and key.kind == "focus" and key.skill == skill.name:
+                text = key.name if narrow else f"{skill.name}: {key.name}"
+                table.item(entry.row, COL_NAME).setText(f"    {text}")
+        table.remeasure_wrapped_rows()
 
     def _render_skill_row(
         self,

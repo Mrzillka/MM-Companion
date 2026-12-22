@@ -213,7 +213,7 @@ class TeamAttackWindow(QDialog):
         for member, label in zip(self._members, self._results, strict=True):
             label.setText(next((text for who, text in lines if who is member), ""))
         self._summary = summary
-        self._note.setText(html.escape(summary))
+        self._note.setText(html.escape(summary).replace("\n", "<br>"))
         self._note.setStyleSheet("")
         grow_to_fit(self)
 
@@ -224,6 +224,7 @@ class TeamAttackWindow(QDialog):
         summary = getattr(self, "_summary", "")
         target = self._target.currentText()
         outcome = f"<b>{html.escape(target)}: {html.escape(text)}</b>"
-        self._note.setText(f"{html.escape(summary)}<br>{outcome}" if summary else outcome)
+        detail = html.escape(summary).replace("\n", "<br>")
+        self._note.setText(f"{outcome}<br>{detail}" if summary else outcome)
         self._note.setStyleSheet("")
         grow_to_fit(self)

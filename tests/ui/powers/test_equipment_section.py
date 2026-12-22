@@ -979,3 +979,78 @@ def test_locking_the_sheet_closes_the_platform_editor(qapp, data, monkeypatch) -
 
     assert dialog.isVisible() is False
     assert dialog.result() == QDialog.DialogCode.Rejected
+
+
+def test_picker_enter_repeats_and_empty_search_clears_selection(qapp, data):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    picker = EquipmentPickerDialog(data)
+    picked = []
+    picker.entryChosen.connect(picked.append)
+    picker.show()
+    picker._filter.setFocus()
+    qapp.processEvents()
+    picker._filter.setText("hea arm")
+    for _ in range(2):
+        QTest.keyClick(picker._filter, Qt.Key.Key_Return)
+    assert len(picked) == 2 and picked[0] == picked[1]
+    picker._filter.setText("qqxz")
+    assert not picker._add.isEnabled()
+    assert "No matches" in picker._match.text()
+    QTest.keyClick(picker._filter, Qt.Key.Key_Return)
+    assert len(picked) == 2 and picker.isVisible()
+    picker._clear.click()
+    assert picker._add.isEnabled()
+    picker.close()
+
+
+def test_constructor_switches_panels_with_one_live_draft(qapp, data):
+    from mm_companion.ui.power_constructor.common import EFFECT_MIME
+    from mm_companion.ui.power_constructor.window import PowerConstructorWindow
+
+    for gear in (False, True):
+        window = PowerConstructorWindow(data, gear=gear)
+        window.show()
+        window.resize(1240, 660)
+        qapp.processEvents()
+        window._split.moveSplitter(380, 1)
+        widths = window._split.sizes()
+        window.resize(800, 580)
+        qapp.processEvents()
+        assert window.width() == 800 and window._switch.isVisible()
+        window._name.setText("Draft")
+        for effect in ("damage", "protection"):
+            window._switch.setCurrentIndex(0)
+            window._add_brick(EFFECT_MIME, effect)
+            assert window._switch.currentIndex() == 1
+        window._switch.setCurrentIndex(2)
+        assert window._save_button.isVisible() and window._cost.isVisible()
+        assert ("EP" if gear else "PP") in window._cost.text()
+        window.resize(1240, 660)
+        qapp.processEvents()
+        assert not window._switch.isVisible() and all(window._split.sizes())
+        assert window._split.sizes() == widths
+        assert window._name.text() == "Draft" and len(window.canvas.cards) == 2
+        window.hide()
+        window.deleteLater()
+
+
+def test_narrow_item_keeps_warnings_and_actions_in_reach(qapp, data):
+    from mm_companion.ui.cards.card import CardHeader
+
+    char = _hero(data, "sword", "rifle")
+    char.abilities["STR"] = 12
+    char.advantages.clear()
+    section = _section(data, char)
+    section.resize(240, 1100)
+    section.show()
+    for _ in range(6):
+        qapp.processEvents()
+    assert section.width() <= 240
+    headers = section.findChildren(CardHeader)
+    assert len(headers) == 2
+    for control in [section._budget._warning, *(header.more for header in headers)]:
+        assert control.isVisible()
+        assert section.rect().contains(control.mapTo(section, control.rect().bottomRight()))
+    section.hide()

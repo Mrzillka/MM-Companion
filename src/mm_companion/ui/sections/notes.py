@@ -28,11 +28,12 @@ from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
+    QTabBar,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -43,6 +44,7 @@ from mm_companion.core import notes
 from mm_companion.core.character import Character, NotesState
 from mm_companion.core.data_loader import GameData
 from mm_companion.core.diagnostics import log_message
+from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
 from mm_companion.ui.notes.editor import NoteEditor
 from mm_companion.ui.notes.events import note_events
 from mm_companion.ui.notes.picker import NotePickerDialog
@@ -126,7 +128,9 @@ class NotesSection(QGroupBox):
 
         outer = QVBoxLayout(self)
 
-        self._toolbar = QHBoxLayout()
+        controls = FlowContainer()
+        self._toolbar = FlowLayout(controls, spacing=outer.spacing(), trailing=1)
+        self._toolbar.setContentsMargins(0, 0, 0, 0)
         self._open_button = QPushButton("Open…")
         self._open_button.setToolTip("Open a note from your workspace")
         self._open_button.clicked.connect(self.open_picker)
@@ -148,11 +152,10 @@ class NotesSection(QGroupBox):
         # over there would sit directly under the title bar's, which closes the
         # whole block.
         self._close_button = QPushButton("Close")
+        self._close_button.setAccessibleName("Close note")
         self._close_button.setToolTip("Close this note (the file is kept)")
         self._close_button.clicked.connect(self._close_current)
         self._toolbar.addWidget(self._close_button)
-
-        self._toolbar.addStretch(1)
 
         # A QToolButton and not a QPushButton, for the reason spelled out in
         # docs/notes/theme.md: the app's stylesheet states a push button's box
@@ -162,10 +165,14 @@ class NotesSection(QGroupBox):
         self._preview_button.setCheckable(True)
         self._preview_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self._preview_button.toggled.connect(self._on_preview_toggled)
+        self._info_button = QPushButton("Info")
+        self._info_button.setToolTip("Note location and save status")
+        self._info_button.clicked.connect(self._note_info)
+        self._toolbar.addWidget(self._info_button)
         self._toolbar.addWidget(self._preview_button)
         self._show_preview_state(False)
         self._fix_preview_width()
-        outer.addLayout(self._toolbar)
+        outer.addWidget(controls)
 
         # The tabs and the empty state share one slot, exactly one showing: an
         # empty block still has to say what it is and offer the way in, and a
@@ -190,6 +197,7 @@ class NotesSection(QGroupBox):
         empty_layout = QVBoxLayout(self._empty)
         empty_layout.addStretch(1)
         hint = QLabel("No notes open.\nOpen one from your workspace, or make a new one.")
+        hint.setWordWrap(True)
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setStyleSheet(muted_style(italic=True))
         empty_layout.addWidget(hint)
@@ -464,7 +472,15 @@ class NotesSection(QGroupBox):
         """
         self._stack.setCurrentWidget(self._tabs if self._open else self._empty)
         tabbed = len(self._open) > 1
-        self._tabs.tabBar().setVisible(tabbed)
+        bar = self._tabs.tabBar()
+        bar.setVisible(tabbed)
+        for index in range(bar.count()):
+            for side in QTabBar.ButtonPosition:
+                button = bar.tabButton(index, side)
+                if button:
+                    button.setAccessibleName("Close note")
+                    button.setToolTip("Close note (the file is kept)")
+        self._info_button.setEnabled(bool(self._open))
         self._close_button.setVisible(bool(self._open) and not tabbed)
         self._close_button.setEnabled(not self._read_only())
         self._preview_button.setEnabled(bool(self._open))
@@ -484,6 +500,26 @@ class NotesSection(QGroupBox):
         return "Notes"
 
     # -- preview -------------------------------------------------------------
+
+    def _note_info(self) -> None:
+        index = self._tabs.currentIndex()
+        if index < 0:
+            return
+        item = self._open[index]
+        path = notes.resolve_note_path(item.ref)
+        pending = item.editor in self._dirty or item.editor.pending_edit()
+        state = (
+            "Unsaved changes" if pending else "Saved" if path and path.is_file() else "Missing file"
+        )
+        box = QMessageBox(self)
+        box.setWindowTitle("Note information")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(f"{state}\n{path}")
+        box.setInformativeText(
+            "Text autosaves to this shared file independently of character undo. "
+            "Closing the tab or hiding the block keeps the file."
+        )
+        box.exec()
 
     def _on_preview_toggled(self, preview: bool) -> None:
         self._show_preview_state(preview)

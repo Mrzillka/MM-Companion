@@ -79,6 +79,7 @@ from mm_companion.ui import theme
 from mm_companion.ui.attack_targets import add_target_actions
 from mm_companion.ui.card_chips import _ConditionChip, clear_temporary_button, start_card_drag
 from mm_companion.ui.card_summary import PortraitButton, character_summary_html
+from mm_companion.ui.control_icons import IconButton
 from mm_companion.ui.damage_row import DamageRow
 from mm_companion.ui.defeat_look import apply_defeat_look, defeated_pixmap
 from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
@@ -277,6 +278,11 @@ class NPCCard(QFrame):
         self._collapse_button.clicked.connect(self._toggle_collapsed)
         name_row.addWidget(self._collapse_button, alignment=Qt.AlignmentFlag.AlignTop)
         info.addLayout(name_row)
+        self._summary_line = QLabel()
+        self._summary_line.setWordWrap(True)
+        self._summary_line.hide()
+        info.addWidget(self._summary_line)
+        self._scene_initiative = None
 
         # The Power Level, and the small controls after it on the same line: the
         # actions against other characters as icons on a collapsed card (labelled
@@ -293,22 +299,37 @@ class NPCCard(QFrame):
         self._pl_label.setFont(pl_font)
         pl_row.addWidget(self._pl_label)
         pl_row.addStretch()
-        self._impress_icon = _small_button("🗣")
-        self._impress_icon.setToolTip("Impress — this creature uses an interaction skill")
+        self._impress_icon = IconButton()
+        self._impress_icon.describe(
+            "impress", "Impress", "Impress — this creature uses an interaction skill"
+        )
         self._impress_icon.clicked.connect(lambda: self.impressRequested.emit(self.name_key))
         self._impress_icon.hide()
         pl_row.addWidget(self._impress_icon)
-        self._area_icon = _small_button("💥")
-        self._area_icon.setToolTip("Area — use one of this creature's attacks on an area")
+        self._area_icon = IconButton()
+        self._area_icon.describe(
+            "area", "Area", "Area — use one of this creature's attacks on an area"
+        )
         self._area_icon.clicked.connect(lambda: self._show_area_menu(self._area_icon))
         self._area_icon.hide()
         pl_row.addWidget(self._area_icon)
         # Pinning another number, rather than a tile after the last pin, where it took
         # a row of the card to itself under a full grid.
-        self._pin_button = _small_button("📌")
-        self._pin_button.setToolTip("Pin a parameter from this creature to its card")
+        self._pin_button = IconButton()
+        self._pin_button.describe(
+            "pin", "Pin a parameter", "Pin a parameter from this creature to its card"
+        )
         self._pin_button.clicked.connect(lambda: self.pinPickerRequested.emit(self.name_key))
         pl_row.addWidget(self._pin_button)
+        if row:
+            actions = QToolButton()
+            actions.setText("Actions")
+            actions.clicked.connect(
+                lambda: self.build_context_menu().exec(
+                    actions.mapToGlobal(actions.rect().bottomLeft())
+                )
+            )
+            pl_row.addWidget(actions)
         info.addLayout(pl_row)
 
         # A flow, not a row: Copy and the two actions wrap onto a second line on a
@@ -322,13 +343,13 @@ class NPCCard(QFrame):
         self._copy_button.clicked.connect(lambda: self.copyRequested.emit(self.name_key))
         buttons_row.addWidget(self._copy_button)
         self._impress_button = QToolButton()
-        self._impress_button.setText("🗣 Impress…")
+        self._impress_button.setText("Impress…")
         self._impress_button.setToolTip("This creature uses an interaction skill on someone")
         self._impress_button.clicked.connect(lambda: self.impressRequested.emit(self.name_key))
         self._impress_button.hide()
         buttons_row.addWidget(self._impress_button)
         self._area_button = QToolButton()
-        self._area_button.setText("💥 Area…")
+        self._area_button.setText("Area…")
         self._area_button.setToolTip("Use one of this creature's attacks on an area")
         self._area_button.clicked.connect(lambda: self._show_area_menu(self._area_button))
         self._area_button.hide()
@@ -635,12 +656,21 @@ class NPCCard(QFrame):
         """Whether the creature is out of the fight (``rules.defeat_state``'s answer)."""
         return self._defeat
 
+    def set_scene_initiative(self, value: int | None):
+        self._scene_initiative = value
+        parts = [] if value is None else [f"Initiative {value}"]
+        if self._defeat != DEFEAT_NONE:
+            parts.append(self._defeat.title())
+        self._summary_line.setText(" · ".join(parts))
+        self._summary_line.setVisible(bool(parts))
+
     def _refresh_defeat(self) -> None:
         """Fade the card, and grey its picture, while the creature is down or dead."""
         state = character_defeat_state(self._character, self._data)
         if state == self._defeat:
             return
         self._defeat = state
+        self.set_scene_initiative(self._scene_initiative)
         apply_defeat_look(self, state)
         self._show_portrait()
         self.defeatChanged.emit(state)

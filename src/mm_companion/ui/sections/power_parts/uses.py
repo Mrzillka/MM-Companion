@@ -274,6 +274,7 @@ class PowersUsesMixin:
         if not _pool_is_split(group):
             return None
         button = QPushButton("↺")
+        button.setObjectName("releasePool")
         button.setFixedWidth(int(theme.metric("column.chip-button")))
         button.setToolTip(
             "Hand the pool back — clear every member's share and return the array to "
@@ -331,6 +332,7 @@ class PowersUsesMixin:
         if not live_array_effects(power):
             return None
         button = QPushButton("↺")
+        button.setObjectName("releasePool")
         button.setFixedWidth(int(theme.metric("column.chip-button")))
         button.setToolTip(
             "Hand the pool back — clear every effect's share and return this power to "

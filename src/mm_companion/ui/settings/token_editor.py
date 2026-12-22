@@ -106,13 +106,13 @@ STYLED_OPTIONAL_METRICS = ("radius.block", "radius.field")
 def seed_styled_surfaces(draft: Theme, source: Theme) -> Theme:
     """*draft* with the tokens a styled stylesheet needs taken from *source*.
 
-    Only the ones it is missing, and only those the stylesheet actually requires —
-    the point is to make ``styled`` legal, not to import somebody else's look.
+    Keep the draft's own literal colours. Classic's muted text refers to the OS
+    placeholder role, which can disappear against the borrowed window surface.
     Taking them from a shipped preset rather than writing literals here is also
     what keeps this file free of hardcoded colours.
     """
     colors = dict(draft.colors)
-    for name in STYLED_REQUIRED:
+    for name in (*STYLED_REQUIRED, "text.muted"):
         if not is_literal_color(str(colors.get(name, ""))) and name in source.colors:
             colors[name] = source.colors[name]
     metrics = dict(draft.metrics)

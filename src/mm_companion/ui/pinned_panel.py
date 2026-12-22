@@ -55,7 +55,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QMenu,
     QScrollArea,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -64,6 +63,7 @@ from mm_companion.ui import layout_tree as lt
 from mm_companion.ui import theme
 from mm_companion.ui.block_frame import BlockFrame
 from mm_companion.ui.block_sizes import UNBOUNDED, RecommendedSize
+from mm_companion.ui.control_icons import IconButton, control_icon
 from mm_companion.ui.drop_feedback import DropFeedback, DropIndicator
 from mm_companion.ui.grid_handle import handle_thickness
 from mm_companion.ui.grid_view import GridSplitter, build_node
@@ -95,9 +95,10 @@ class PinHost(Protocol):
     def set_pin_edge(self, edge: str) -> None: ...
     def unpin_all(self) -> None: ...
     def pin_edge(self) -> str: ...
+    def set_strip_collapsed(self, collapsed: bool) -> None: ...
 
 
-class PinnedHandle(QToolButton):
+class PinnedHandle(IconButton):
     """The empty strip's pin icon: its drop target, its drag handle, and its menu.
 
     Shown **only while nothing is pinned**. An empty strip is otherwise a sliver of
@@ -119,7 +120,7 @@ class PinnedHandle(QToolButton):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("pinnedHandle")
-        self.setText("📌")
+        self.setIcon(control_icon(self, "pin"))
         self.setAutoRaise(True)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setToolTip(
@@ -189,11 +190,14 @@ class PinnedPanel(QFrame):
         self._frames: dict[str, BlockFrame] = {}
 
         self._handle = PinnedHandle(self)
+        self.allow_collapse = False
+        self.collapsed = False
+        self._empty_tip = self._handle.toolTip()
         self._handle.drag_started.connect(self.edge_drag_started)
         self._handle.drag_moved.connect(self.edge_drag_moved)
         self._handle.drag_finished.connect(self.edge_drag_finished)
         self._handle.menu_requested.connect(self.open_menu)
-        self._handle.clicked.connect(lambda: self.open_menu(self._handle_menu_pos()))
+        self._handle.clicked.connect(self._handle_clicked)
 
         # What the strip's blocks are rendered into. One widget, rebuilt from the
         # region tree by the same build_node the page uses, so a block in the strip
@@ -264,7 +268,14 @@ class PinnedPanel(QFrame):
         the proportions is a real change, and used to need an explicit
         :meth:`invalidate` to be noticed at all.
         """
-        if root == self._rendered and edge == self._edge and self._root is not None:
+        # None is also the invalidation marker. Restoring an empty strip must
+        # clear the old root and collapse the panel to its handle.
+        if (
+            root is not None
+            and root == self._rendered
+            and edge == self._edge
+            and self._root is not None
+        ):
             return False
 
         edge_changed = edge != self._edge
@@ -331,6 +342,10 @@ class PinnedPanel(QFrame):
         root, self._root = self._root, None
         if root is None:
             return
+        # With one pinned block the root itself is the frame. It can already
+        # belong to a floating window, just as a splitter's children can.
+        if root.parentWidget() is not self._host_widget:
+            return
         # Asked of the widget tree, not of the frame dict this panel was last
         # handed. That dict is a snapshot, and a block destroyed since it was taken
         # (a Notes copy closed, say) is a dangling C++ object that raises the
@@ -358,18 +373,37 @@ class PinnedPanel(QFrame):
             self._grid.setRowStretch(index, 1 if index == content_row else 0)
             self._grid.setColumnStretch(index, 1 if index == content_col else 0)
 
+    def _handle_clicked(self) -> None:
+        if self.collapsed:
+            self._host.set_strip_collapsed(False)
+        else:
+            self.open_menu(self._handle_menu_pos())
+
     def _apply_empty_state(self) -> None:
         """Collapse to the handle when nothing is pinned, expand when something is.
 
         The handle goes with it: it is the empty strip's whole content, and over a
         strip full of blocks it was only an icon in the way (see :class:`PinnedHandle`).
         """
-        empty = self._root is None
-        self._scroll.setVisible(not empty)
-        self._handle.setVisible(empty)
+        if self.is_empty():
+            self.collapsed = False
+        folded = self.is_empty() or self.collapsed
+        self._handle.setText("Pins" if self.collapsed else "")
+        self._handle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextOnly
+            if self.collapsed
+            else Qt.ToolButtonStyle.ToolButtonIconOnly
+        )
+        self._handle.setFixedWidth(
+            max(int(theme.metric("column.chip-button")), self._handle.sizeHint().width())
+        )
+        self._handle.setToolTip("Expand pinned strip" if self.collapsed else self._empty_tip)
+        self._handle.setAccessibleName("Expand pinned strip" if self.collapsed else "Pinned strip")
+        self._scroll.setVisible(not folded)
+        self._handle.setVisible(folded)
         self.setMinimumSize(0, 0)
         self.setMaximumSize(UNBOUNDED, UNBOUNDED)
-        if empty:
+        if folded:
             # A strip the user could drag wide while it holds nothing would just be
             # a dead margin, so an empty one is pinned to the size of its handle.
             if is_vertical_strip(self._edge):
@@ -620,6 +654,11 @@ class PinnedPanel(QFrame):
             action.setChecked(edge == self._host.pin_edge())
             action.triggered.connect(lambda _checked=False, e=edge: self._host.set_pin_edge(e))
         menu.addSeparator()
+        if self.allow_collapse:
+            label = "Expand pinned strip" if self.collapsed else "Collapse pinned strip"
+            action = menu.addAction(label)
+            action.setEnabled(not self.is_empty())
+            action.triggered.connect(lambda: self._host.set_strip_collapsed(not self.collapsed))
         unpin = menu.addAction("Unpin all")
         unpin.setEnabled(self._root is not None)
         unpin.triggered.connect(lambda: self._host.unpin_all())
@@ -860,9 +899,25 @@ class PinnedBoard(QWidget):
         """Set the strip's thickness — a restored layout, not a live drag."""
         if extent > 0:
             self._extent = extent
-        self._fit_pending = True
+        # A saved folded strip already records its user's expanded thickness.
+        self._fit_pending = not self.panel.collapsed
         self._fresh_settle()
         self._apply_extent()
+
+    def set_collapsed(self, collapsed: bool, *, restore: bool = False) -> None:
+        """Fold the live scroll area away without moving any of its blocks."""
+        panel = self.panel
+        collapsed = collapsed and panel.allow_collapse and not panel.is_empty()
+        if collapsed == panel.collapsed:
+            return
+        panel.collapsed = collapsed
+        panel._apply_empty_state()
+        self._fresh_settle()
+        self._apply_extent()
+        if not restore:
+            target = panel._handle if collapsed else panel._scroll.focusWidget()
+            if target is not None and target.isVisible():
+                target.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def fit_to_content(self, total: int) -> None:
         """Widen the strip to what its blocks need, once, as a layout is opened.
@@ -880,7 +935,7 @@ class PinnedBoard(QWidget):
         the width a strip opens at, not a minimum it reports — nothing here can hold
         the window open.
         """
-        if not self._fit_pending or self.panel.is_empty() or total <= 0:
+        if not self._fit_pending or self.panel.is_empty() or self.panel.collapsed or total <= 0:
             return
         self._fit_pending = False
         need = self.panel.content_extent()
@@ -958,7 +1013,7 @@ class PinnedBoard(QWidget):
         also pushed wider by a block that needs the room, and treating *that* as a
         choice left it stuck at that width afterwards.
         """
-        if self.panel.is_empty():
+        if self.panel.is_empty() or self.panel.collapsed:
             return  # an empty strip is its handle; there is no thickness to choose
         live = self.extent()
         if live > 0:
@@ -982,13 +1037,14 @@ class PinnedBoard(QWidget):
         # explicitly: the panel pinning its own thin size doesn't move a splitter
         # that has already been given sizes, so the strip would keep the width it
         # had when its last block left until the handle was nudged.
-        wanted = self.panel.empty_extent() if self.panel.is_empty() else self._extent
+        folded = self.panel.is_empty() or self.panel.collapsed
+        wanted = self.panel.empty_extent() if folded else self._extent
         strip = max(1, min(wanted, total - 1))
         sizes = [total - strip, strip]
         if self._panel_index() == 0:
             sizes.reverse()
         self._splitter.setSizes(sizes)
-        if not self.panel.is_empty() and self.extent() != strip:
+        if not folded and self.extent() != strip:
             self._ask_again()
 
     #: How many turns the extent may spend converging, and how long each waits.

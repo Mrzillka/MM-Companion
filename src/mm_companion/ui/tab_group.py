@@ -39,6 +39,7 @@ from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QMenu,
     QSizePolicy,
     QStackedWidget,
     QTabBar,
@@ -48,15 +49,14 @@ from PySide6.QtWidgets import (
 
 from mm_companion.ui import theme
 from mm_companion.ui.block_frame import (
-    CLOSE_GLYPH,
-    FLOAT_GLYPH,
-    PIN_GLYPH,
     BlockFrame,
     DragHost,
     chrome_button,
 )
 from mm_companion.ui.block_sizes import RecommendedSize
+from mm_companion.ui.reflow import SHED_HYSTERESIS
 from mm_companion.ui.tab_drag import TabSplitGesture
+from mm_companion.ui.widgets import ElidingLabel, no_reentry
 
 #: Longest tab caption before it elides. A tab bar that can grow without bound is
 #: a cell that can never be dragged narrow, which is the one thing the grid may
@@ -263,11 +263,18 @@ class TabGroupFrame(QFrame):
         for frame in self._frames:
             frame.set_locked(locked)
 
+    @no_reentry
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._buttons.fit(self.contentsRect().width())
+
     def refresh_titles(self) -> None:
         """Re-read each member's live caption onto its tab."""
         for index, frame in enumerate(self._frames):
             self._bar.setTabText(index, _elide(frame.base_title))
             self._bar.setTabToolTip(index, frame.title)
+        if self._frames:
+            self._buttons.follow(self._frames[self.active_index()])
 
     # -- internals ------------------------------------------------------------
 
@@ -344,6 +351,13 @@ class _GroupHandle(QFrame):
         super().__init__(group)
         self._group = group
         self.setObjectName("blockTabHandle")
+        self.caption = ElidingLabel("")
+        self.caption.setObjectName("blockTitleLabel")
+        self.caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(int(theme.metric("space.sm")), 0, 0, 0)
+        row.addWidget(self.caption)
+        self.caption.hide()
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setToolTip("Drag to move these blocks together; right-click for more")
 
@@ -400,12 +414,18 @@ class _GroupButtons(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, int(theme.metric("space.sm")), 0)
         row.setSpacing(int(theme.metric("space.xxs")))
+        self._group = group
+        self._tabs = chrome_button("tabs", "Choose tab")
+        self._tabs.clicked.connect(self._list_tabs)
+        row.addWidget(self._tabs)
+        self._more = chrome_button("more", "Active tab actions")
+        self._more.clicked.connect(self._menu)
+        row.addWidget(self._more)
+        self._more.hide()
         self._buttons = {
-            "pin": chrome_button(PIN_GLYPH, "Pin the block showing to the fixed strip"),
-            "float": chrome_button(FLOAT_GLYPH, "Pop the block showing out into its own window"),
-            "close": chrome_button(
-                CLOSE_GLYPH, "Hide the block showing (reopen from the View menu)"
-            ),
+            "pin": chrome_button("pin", "Pin to sheet"),
+            "float": chrome_button("float", "Float block"),
+            "close": chrome_button("close", "Hide block"),
         }
         self._buttons["pin"].clicked.connect(lambda: self._act(host.request_pin))
         self._buttons["float"].clicked.connect(lambda: self._act(host.request_float))
@@ -413,8 +433,43 @@ class _GroupButtons(QWidget):
         for button in self._buttons.values():
             row.addWidget(button)
 
+    def _list_tabs(self) -> None:
+        menu = QMenu(self)
+        for index, frame in enumerate(self._group._frames):
+            action = menu.addAction(frame.title.replace("&", "&&"))
+            action.setCheckable(True)
+            action.setChecked(index == self._group.active_index())
+            action.triggered.connect(lambda _=False, i=index: self._group._bar.setCurrentIndex(i))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self._tabs.mapToGlobal(self._tabs.rect().bottomLeft()))
+
+    def _menu(self) -> None:
+        if self._key is not None:
+            self._host.request_menu(
+                self._key, self._more.mapToGlobal(self._more.rect().bottomLeft())
+            )
+
+    def fit(self, width: int) -> None:
+        count = len(self._buttons) + 1
+        needed = count * (self._tabs.width() + self.layout().spacing())
+        needed += (
+            self._group._bar.minimumSizeHint().width()
+            + self._group._handle.minimumSizeHint().width()
+        )
+        folded = not self._more.isHidden()
+        narrow = width < needed + (SHED_HYSTERESIS if folded else 0)
+        if narrow != folded:
+            self._group._bar.setVisible(not narrow)
+            self._group._handle.caption.setVisible(narrow)
+            self._more.setVisible(narrow)
+            for button in self._buttons.values():
+                button.setVisible(not narrow)
+
     def follow(self, frame: BlockFrame) -> None:
         self._key = frame.key
+        self._group._handle.caption.setText(frame.base_title)
+        self._tabs.setToolTip(f"Choose tab (current tab: {frame.title})")
+        self._more.setToolTip(f"{frame.title} — Block actions")
 
     def _act(self, action) -> None:  # noqa: ANN001 - a bound host method
         if self._key is not None:

@@ -1324,3 +1324,39 @@ def test_the_gm_picks_the_primary_off_the_scene_not_a_dropdown(qapp, data) -> No
     assert window._row("s2").include.isChecked(), "the primary is in the area too"
     labels = [label for label, _act in window.row_menu_actions(window._row("s1"))]
     assert labels[0] == "Make the primary target"
+
+
+def test_scene_picker_assigns_and_removes_without_a_drag(qapp, data):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dialog = AreaDialog(data, creature(data, "Ana"), burst(), scene=SCENE, own_player_id="me")
+    picker = dialog.picker
+    picker._choose.setCurrentIndex(picker._choose.findData("s2"))
+    buttons = {button.text(): button for button in picker._assign}
+    QTest.keyClick(buttons["Set primary"], Qt.Key.Key_Space)
+    QTest.keyClick(buttons["Include"], Qt.Key.Key_Space)
+    assert dialog.primary_ref() == "s2" and dialog.target_refs() == ["s1"]
+    assert "2 selected" in dialog._instructions.text()
+    QTest.keyClick(dialog.primary._chips["s2"], Qt.Key.Key_Space)
+    QTest.keyClick(dialog.area._chips["s1"], Qt.Key.Key_Space)
+    assert not dialog._ok.isEnabled()
+    assert "Choose" in dialog._instructions.text()
+
+
+def test_gm_waiting_count_and_jump_track_live_actions(window, qapp):
+    from mm_companion.ui.roll_history import ActionCard
+
+    old = ActionCard("one", "First", "Resolve")
+    new = ActionCard("two", "Second", "Accept")
+    for card in (old, new):
+        window._history.add_card(card)
+    assert "2 waiting" in window._jump.text()
+    window._canvas.set_strip_collapsed(True)
+    window._jump_action.trigger()
+    assert not window._board.panel.collapsed
+    assert window._history._waiting()[-1] is old
+    old.set_done("Declined")
+    assert "1 waiting" in window._jump.text()
+    new.set_done("Accepted")
+    assert window._jump.isHidden()

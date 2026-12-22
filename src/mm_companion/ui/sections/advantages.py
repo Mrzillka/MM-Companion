@@ -78,7 +78,7 @@ from mm_companion.ui.sections.row_table import (
 from mm_companion.ui.sections.stat_table import CONDITION_TINT
 from mm_companion.ui.sections.titled_section import TitledSection
 from mm_companion.ui.wheel_guard import guard_wheel
-from mm_companion.ui.widgets import make_spin_box, muted_style, tinted_style
+from mm_companion.ui.widgets import make_spin_box, muted_style, no_reentry, tinted_style
 
 RANK_MIN, RANK_MAX = 1, 20
 
@@ -172,7 +172,7 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         self._advantage_about.hide()
         # Let the combo shrink and stretch so it uses whatever width its row has,
         # rather than pinning the row wide to its longest advantage name.
-        self._advantage_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._advantage_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._advantage_combo.setMinimumWidth(0)
 
         # The subject input for an advantage that needs one (a skill, an attack, a
@@ -180,6 +180,7 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         # a combo for a "choice" parameter, a line edit for a free-text one. Both are
         # created once and shown/populated per advantage by _sync_parameter.
         self._advantage_param = QComboBox()
+        self._advantage_param.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._advantage_param.setVisible(False)
         self._advantage_param_text = QLineEdit()
         self._advantage_param_text.setVisible(False)
@@ -187,16 +188,17 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         self._advantage_add_button = QPushButton("Add")
         self._advantage_add_button.clicked.connect(self._add_advantage)
 
-        # The subject/rank/Add controls travel together as one widget so they can
-        # move between the picker's two rows in one step (see _apply_picker_mode).
-        # There is no "Remove" beside them: removing is a thing done *to a row*, so
-        # it lives on that row's right-click menu.
+        # A long subject must never push Add beyond the edge of a narrow panel.
+        self._subject = QWidget()
+        subject_row = QHBoxLayout(self._subject)
+        subject_row.setContentsMargins(0, 0, 0, 0)
+        subject_row.addWidget(self._advantage_param)
+        subject_row.addWidget(self._advantage_param_text)
+        self._subject.hide()
         self._advantage_controls = QWidget()
         controls_row = QHBoxLayout(self._advantage_controls)
         controls_row.setContentsMargins(0, 0, 0, 0)
         for widget in (
-            self._advantage_param,
-            self._advantage_param_text,
             self._advantage_rank,
             self._advantage_add_button,
         ):
@@ -212,7 +214,9 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         self._picker_row1 = QHBoxLayout()
         self._picker_row1.addWidget(self._advantage_combo, stretch=1)
         self._picker_row2 = QHBoxLayout()
+        self._picker_subject = QHBoxLayout()
         picker_vbox.addLayout(self._picker_row1)
+        picker_vbox.addLayout(self._picker_subject)
         picker_vbox.addLayout(self._picker_row2)
         picker_vbox.addWidget(self._advantage_about)
         self._picker_narrow: bool | None = None
@@ -221,6 +225,7 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
 
         # The shared Heroic-advantage budget, refreshed on every change and PL edit.
         self._heroic_label = QLabel()
+        self._heroic_label.setWordWrap(True)
         outer.addWidget(self._heroic_label)
 
         # Sort control (hidden while locked). Hand ordering is the drag on the rows
@@ -276,6 +281,16 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         # between the rows above" — the tables share it out deliberately and evenly,
         # rather than the layout dropping it wherever an item happened to give.
         self._init_flow_panels(outer)
+        self._details_below = False
+        self._details = QLabel()
+        self._details.setTextFormat(Qt.TextFormat.PlainText)
+        self._details.setWordWrap(True)
+        self._details.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self._details.hide()
+        outer.addWidget(self._details)
 
         self._advantage_combo.currentIndexChanged.connect(self._sync_rank_enabled)
         self._sync_rank_enabled()
@@ -345,16 +360,8 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(COL_USES, QHeaderView.ResizeMode.ResizeToContents)
-        # The Type column, and only the Type column — it is a one-word category and
-        # the advantage's own name carries it well enough when there is no room.
-        #
-        # The Description used to go next, and that was the wrong order of business
-        # for a column of *prose*: prose has a way of getting narrower that a
-        # category does not, so it wraps and the row gets taller (``word_wrap``
-        # above), and only past the point where even that cannot help does the cell
-        # elide. Losing it outright skipped both. So: lose the Type, then break the
-        # lines, then crop. The name never goes either — a list of advantages with
-        # no advantages in it is nothing.
+        # Shed Type first. The description wraps until there is only room for
+        # the name and uses, then the selected row's text goes below the list.
         #
         # The Uses dots never go. They are a play-time control, the block shares a
         # row with Skills by default and so is narrow on any ordinary window, and a
@@ -363,6 +370,7 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         table.set_shed_order([COL_TYPE])
         table.setColumnWidth(0, self._name_column_for(table))
         table.itemSelectionChanged.connect(lambda t=table: self._on_selection_changed(t))
+        table.cellClicked.connect(lambda row, _col, t=table: self._show_details(t, row))
         table.cellDoubleClicked.connect(lambda row, _col, t=table: self._edit_row(t, row))
         # A panel built later by _ensure_tables is wired here too, so every panel is
         # both a source of dragged rows and a target for them.
@@ -440,6 +448,7 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
             table.updateGeometry()
         self.refresh_conditions()
         self._restore_selection()
+        self._sync_details(refresh=True)
 
     def _render_row(
         self, table: AutoHeightTable, selection: AdvantageSelection, source: str = ""
@@ -599,7 +608,9 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         rows = {index.row() for index in table.selectedIndexes()}
         if not rows:
             return
-        self._selected = self._selection_at(table, next(iter(rows)))
+        row = next(iter(rows))
+        self._selected = self._selection_at(table, row)
+        self._show_details(table, row)
         self._remove_button.setEnabled(self._selected is not None)
         # Only one row highlights at a time, so clear the sibling panels.
         self._syncing_selection = True
@@ -727,59 +738,91 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         return max(dots + gaps + 2 * int(theme.metric("space.sm")), caption) + TYPE_PADDING
 
     def _panel_floor_width(self) -> int:
-        """The narrowest a panel knows how to reach: a name and a readable description.
-
-        Not :meth:`_min_col_width`, which is the width a panel *reads well* at — see
-        :meth:`~mm_companion.ui.sections.column_flow.ColumnFlowPanels.minimumSizeHint`.
-        The Type column sheds, the name column wraps past its cap and the description
-        wraps at any width, so the panel really does get here; reporting the
-        comfortable width as the minimum meant it never even shed the Type, and a
-        squeezed block was cut off down its right-hand edge instead.
-
-        Both columns are floored at their own **header caption**, which is the same
-        rule :meth:`_name_col_width` already floors the name at and is the honest
-        answer for a column of prose: ``min_desc_width`` is the width a description
-        *reads well* at, and using a comfort number as a floor is exactly the
-        confusion this method exists to end. A caption moves with neither the lock
-        nor the data, which is what a floor has to promise.
-        """
+        """Only the name and use pips need to fit side by side."""
         fm = self.fontMetrics()
-        captions = fm.horizontalAdvance("Advantage") + fm.horizontalAdvance("Description")
-        # The Uses column does not shed (see _make_table), so the floor has to hold it
-        # — by its caption, like the other two, and only while it shows at all.
+        captions = fm.horizontalAdvance("Advantage")
         uses = fm.horizontalAdvance(HEADERS[COL_USES]) + TYPE_PADDING if self._has_uses() else 0
-        return captions + 2 * NAME_PADDING + FRAME_PADDING + uses
+        return captions + NAME_PADDING + FRAME_PADDING + uses
+
+    def _show_details(self, table: AutoHeightTable, row: int) -> None:
+        if not self._details_below:
+            return
+        name = table.item(row, COL_NAME)
+        description = table.item(row, COL_DESCRIPTION)
+        if name and description:
+            self._details.setText(f"{name.text()}\n{description.text()}".strip())
+
+    @no_reentry
+    def _sync_details(self, *, refresh: bool = False) -> None:
+        threshold = self._panel_floor_width() + min_desc_width()
+        # A spare sheet loaded before its first show still has placeholder
+        # geometry. Keep its current mode until Qt assigns the real viewport.
+        narrow = self._details_below
+        if self.isVisible() or not refresh:
+            narrow = self._column_count == 1 and self._available_width() < (
+                threshold + (SHED_HYSTERESIS if self._details_below else 0)
+            )
+        if not refresh and narrow == self._details_below:
+            return
+        self._details_below = narrow
+        self._remove_button.setVisible(not narrow and not self._locked)
+        self._details.setVisible(narrow and any(t.rowCount() for t in self._tables))
+        for table in self._tables:
+            if table.isColumnHidden(COL_DESCRIPTION) != narrow:
+                table.set_column_absent(COL_DESCRIPTION, narrow)
+                table.set_column_absent(COL_TYPE, narrow)
+                mode = QHeaderView.ResizeMode
+                table.horizontalHeader().setSectionResizeMode(
+                    COL_NAME, mode.Stretch if narrow else mode.Fixed
+                )
+                if not narrow:
+                    table.setColumnWidth(COL_NAME, self._name_column_for(table))
+                table.remeasure_wrapped_rows()
+        if narrow:
+            entry = self._row_refs.find(self._selected)
+            if entry:
+                self._show_details(entry.table, entry.row)
+            else:
+                self._details.setText("Select an advantage to read its description.")
 
     def _apply_picker_mode(self, narrow: bool) -> None:
-        """Lay the picker out on one or two rows.
+        """Stack the picker, optional subject and rank controls when squeezed.
 
-        Wide: the subject/rank/Add/Remove controls sit to the right of the combo on a
-        single row. Narrow: they drop to a second row so the combo box spans the full
-        block width and can show the advantage name. A no-op when the mode is unchanged.
+        Search gets a full line in the narrow layout. A parameter, when
+        present, goes between search and the row of buttons.
         """
         if narrow == self._picker_narrow:
             return
         self._picker_narrow = narrow
+        self._picker_row1.removeWidget(self._subject)
+        self._picker_subject.removeWidget(self._subject)
         self._picker_row1.removeWidget(self._advantage_controls)
         while self._picker_row2.count():
             self._picker_row2.takeAt(0)
         if narrow:
+            self._picker_subject.addWidget(self._subject)
             self._picker_row2.addStretch(1)
             self._picker_row2.addWidget(self._advantage_controls)
         else:
+            self._picker_row1.addWidget(self._subject, stretch=1)
             self._picker_row1.addWidget(self._advantage_controls)
 
     def _picker_prefers_narrow(self) -> bool:
         """Whether the combo would be squeezed below :func:`picker_combo_min` on one row."""
-        return (
-            self._available_width() - self._advantage_controls.sizeHint().width()
-            < picker_combo_min()
-        )
+        needed = picker_combo_min() * (1 if self._subject.isHidden() else 2)
+        needed += self._advantage_controls.sizeHint().width() + self._picker_row1.spacing()
+        return self._available_width() < needed + (SHED_HYSTERESIS if self._picker_narrow else 0)
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._sync_details()
+
+    @no_reentry
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         self._apply_picker_mode(self._picker_prefers_narrow())
         if not self._sync_column_count():
+            self._sync_details()
             # Only when the panel *count* held: a rebuild sets these itself, and
             # setting them twice would re-measure every wrapped row for nothing.
             self._sync_name_columns()
@@ -797,6 +840,8 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         the panel's width by the bar's extent and asks again. The band is the shared
         one, which is at least a scrollbar wide for exactly this reason.
         """
+        if self._details_below:
+            return
         for table in self._tables:
             wanted = self._name_column_for(table)
             if abs(table.columnWidth(0) - wanted) > SHED_HYSTERESIS:
@@ -847,6 +892,8 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         if self._locked:
             return
         spec = advantage.parameter if advantage else None
+        self._subject.setVisible(spec is not None)
+        self._apply_picker_mode(self._picker_prefers_narrow())
         if spec is None:
             self._advantage_param.setVisible(False)
             self._advantage_param_text.setVisible(False)
@@ -1103,6 +1150,7 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
         ):
             widget.setVisible(not locked)
         if locked:
+            self._subject.hide()
             self._advantage_param.setVisible(False)
             self._advantage_param_text.setVisible(False)
             self._advantage_about.setVisible(False)
@@ -1110,3 +1158,4 @@ class AdvantagesSection(ColumnFlowPanels, TitledSection):
             # Restore the right subject input for the current advantage.
             self._sync_parameter(self._advantage_combo.currentData())
             self._advantage_about.setVisible(bool(self._advantage_about.text()))
+        self._sync_details(refresh=True)

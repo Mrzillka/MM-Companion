@@ -24,6 +24,8 @@ from mm_companion.ui.character_files import read_character
 from mm_companion.ui.character_sheet import CharacterSheet
 from mm_companion.ui.compact import CompactController
 from mm_companion.ui.connection_indicator import install_connection_indicator
+from mm_companion.ui.control_icons import control_icon
+from mm_companion.ui.frameless import fit_opening_window
 from mm_companion.ui.layout_undo import LayoutHistory, UndoRouter
 from mm_companion.ui.pinned_panel import attach_strip_menu
 from mm_companion.ui.toasts import notify_window
@@ -34,10 +36,9 @@ CHARACTER_FILTER = "Character files (*.json)"
 #: The lock toggle's two faces. It sits on the menu bar rather than inside a menu
 #: because it is a play-time view switch, not a preference — and because a glyph
 #: that *shows* the current state is worth more there than a tick two clicks deep.
-#: Emoji text on the action, matching the block title bars' 🖈 ↗ ✕, so it needs no
-#: artwork and stays legible on every preset's bar.
-LOCK_GLYPH_LOCKED = "🔒"
-LOCK_GLYPH_UNLOCKED = "🔓"
+#: Accessible action text also supplies a fallback for menus without icons.
+LOCK_GLYPH_LOCKED = "Unlock sheet"
+LOCK_GLYPH_UNLOCKED = "Lock sheet"
 
 #: The simple sheet's switch, on the bar beside the lock and for the same reason: it is
 #: how a sheet is *played*, reached at the start of every session. Words rather than a
@@ -195,7 +196,7 @@ class MainWindow(QMainWindow):
         self._sheet.edited.connect(self._on_edited)
 
         # Restore the remembered window size and block arrangement, if any.
-        self._restore_layout()
+        self._offer_small = not self._restore_layout() and not self._gm_view and not self._npc
 
         if opens_simple:
             self._sheet.set_simple(True)
@@ -391,6 +392,7 @@ class MainWindow(QMainWindow):
 
     def _show_lock_state(self, locked: bool) -> None:
         """Put the current lock state on the bar's glyph and its tooltip."""
+        self._lock_action.setIcon(control_icon(self.menuBar(), "locked" if locked else "unlocked"))
         self._lock_action.setText(LOCK_GLYPH_LOCKED if locked else LOCK_GLYPH_UNLOCKED)
         self._lock_action.setToolTip(
             "Locked — click to edit this sheet (Ctrl+E)"
@@ -411,7 +413,7 @@ class MainWindow(QMainWindow):
         """Tell a newcomer how to edit a sheet that opened read-only."""
         self._lock_hint = notify_window(
             self,
-            f"This sheet is locked for play. Click {LOCK_GLYPH_LOCKED} on the menu bar "
+            "This sheet is locked for play. Click the lock on the menu bar "
             "or press Ctrl+E to edit it.",
         )
         self._lock_hint.closed.connect(self._forget_lock_hint)
@@ -438,7 +440,24 @@ class MainWindow(QMainWindow):
             )
         # The strip's own menu, here as well as on a right-click of its divider: the
         # pin icon that used to be the way in only shows while the strip is empty.
+        self._sheet.canvas.attach_floating_menu(self._view_menu)
         attach_strip_menu(self._view_menu.addMenu("Pinned Strip"), self._sheet.board.panel)
+        canvas = self._sheet.canvas
+        self._small_action = self._view_menu.addAction("Small screen")
+        self._small_action.setCheckable(True)
+        self._small_action.setToolTip(
+            "Preview a layout with fewer columns. Uncheck to return to your previous layout."
+        )
+        self._small_action.triggered.connect(canvas.set_small_screen)
+        self._small_offer = QAction("Try small screen", self)
+        self._small_offer.setVisible(False)
+        if not self._gm_view and not self._npc:
+            menu_bar.addAction(self._small_offer)
+        self._small_offer.triggered.connect(self._small_action.trigger)
+        self._offer_small = False
+        self._cramped = False
+        canvas.cramped_changed.connect(self._on_page_width)
+        canvas.arrangement_changed.connect(self._sync_small_screen)
         self._view_menu.addAction("Reset Layout").triggered.connect(self._reset_layout)
         self._build_simple_view_actions()
         # Keep the View toggles in sync when a block is hidden/shown elsewhere
@@ -448,6 +467,19 @@ class MainWindow(QMainWindow):
         # (Notes) makes something that changes while the window is open.
         self._sheet.canvas.block_added.connect(self._on_block_added)
         self._sheet.canvas.block_removed.connect(self._on_block_removed)
+
+    def _on_page_width(self, cramped: bool) -> None:
+        self._cramped = cramped
+        self._sync_small_screen()
+
+    def _sync_small_screen(self) -> None:
+        active = self._sheet.canvas.small_screen
+        self._small_action.setChecked(active)
+        self._small_action.setEnabled(not self._sheet.is_simple)
+        self._small_offer.setText("Previous layout" if active else "Try small screen")
+        self._small_offer.setVisible(
+            self._offer_small and (self._cramped or active) and not self._sheet.is_simple
+        )
 
     # -- the simple sheet ------------------------------------------------------
 
@@ -511,6 +543,7 @@ class MainWindow(QMainWindow):
         The simple sheet is always a locked view (see :meth:`CharacterSheet.set_simple`),
         so the lock would be a control with nothing to do; it is put back on the way out.
         """
+        self._sync_small_screen()
         for action in (self._simple_action, getattr(self, "_simple_bar_action", None)):
             if action is not None and action.isChecked() != simple:
                 action.blockSignals(True)
@@ -731,6 +764,10 @@ class MainWindow(QMainWindow):
             self._child_windows.remove(window)
 
     # -- layout persistence --------------------------------------------------
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        fit_opening_window(self)
 
     def _restore_layout(self) -> bool:
         """Restore the remembered window geometry and block arrangement.

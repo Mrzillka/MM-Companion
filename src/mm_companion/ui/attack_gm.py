@@ -804,11 +804,11 @@ class AttackController(QObject):
 
 def team_summary(primary: str, rank: int, result) -> str:
     """What a team attack came to, in a line: the primary and what the others add."""
-    summary = f"Primary: {primary} (rank {rank}); "
+    summary = f"Primary: {primary} (rank {rank})\n"
     if result.other_degrees:
-        summary += f"the others' {result.other_degrees} degree(s) add +{result.step_bonus}"
+        summary += f"Assistants · {result.other_degrees} degree(s) add +{result.step_bonus}"
     else:
-        summary += "no other attack hit"
+        summary += "No other attack hit"
     if result.critical_bonus:
         summary += f", a critical +{result.critical_bonus}"
     return summary + f" — rank {rank + result.bonus}"

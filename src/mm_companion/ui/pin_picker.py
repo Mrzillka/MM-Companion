@@ -148,9 +148,7 @@ class PinPickerDialog(QDialog):
         return available_pins(self._character, self._data, with_conditions=False)
 
     def _row(self, value: PinnedValue) -> QTreeWidgetItem:
-        """One pinnable value. Its roll's prose goes in the tooltip, which is how
-        a power's two rows — an attack and the save it forces, both captioned with
-        the power's name — say which is which."""
+        """One pinnable value, with the full roll details in its tooltip."""
         item = QTreeWidgetItem([value.label, value.value])
         item.setData(0, PIN_ROLE, value.ref)
         item.setData(0, LABEL_ROLE, value.label)
@@ -177,6 +175,15 @@ class PinPickerDialog(QDialog):
         item.setFont(0, font)
 
     # -- pinning -------------------------------------------------------------
+
+    def set_character(self, character: Character, pinned: list[PinRef]) -> None:
+        """Follow a replacement NPC model or a fresh player snapshot."""
+        scroll = self._tree.verticalScrollBar()
+        position = scroll.value()
+        self._character = character
+        self._pinned = set(pinned)
+        self.reload()
+        scroll.setValue(position)
 
     def set_pinned(self, pinned: list[PinRef]) -> None:
         """Tell the dialog which refs are on the card now.
@@ -214,8 +221,16 @@ class PinPickerDialog(QDialog):
         if not isinstance(ref, PinRef):
             return
         menu = QMenu(self._tree)
-        menu.addAction(self.action_text(ref), lambda: self._toggle(item))
-        menu.exec(self._tree.viewport().mapToGlobal(pos))
+        action = menu.addAction(self.action_text(ref))
+        # A snapshot can replace the tree while the menu's event loop runs.
+        if menu.exec(self._tree.viewport().mapToGlobal(pos)) is action:
+            current = self._tree.itemAt(pos)
+            if (
+                current is not None
+                and current.data(0, PIN_ROLE) == ref
+                and self.action_text(ref) == action.text()
+            ):
+                self._toggle(current)
 
     def action_text(self, ref: PinRef) -> str:
         """What this row's menu offers — the flip side of where the pin already is."""

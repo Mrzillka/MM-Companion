@@ -48,9 +48,10 @@ from mm_companion.core import diagnostics
 from mm_companion.ui import layout_tree as lt
 from mm_companion.ui import theme
 from mm_companion.ui.block_frame import BlockFrame, BlockWindow
-from mm_companion.ui.block_sizes import UNBOUNDED, RecommendedSize
+from mm_companion.ui.block_sizes import RecommendedSize
 from mm_companion.ui.blocks.base import instance_template
 from mm_companion.ui.drop_feedback import DropIndicator, DropRegion
+from mm_companion.ui.frameless import fit_to_screen
 from mm_companion.ui.grid_view import GridSplitter, RowStack, build_node
 from mm_companion.ui.pinned import (
     DEFAULT_EDGE,
@@ -59,8 +60,9 @@ from mm_companion.ui.pinned import (
     PinSlot,
     is_vertical_strip,
 )
+from mm_companion.ui.reflow import SHED_HYSTERESIS, prefers_row
 from mm_companion.ui.tab_group import TabGroupFrame
-from mm_companion.ui.widgets import discard_widget
+from mm_companion.ui.widgets import discard_widget, no_reentry
 
 if TYPE_CHECKING:  # the board is the canvas's *view* for pinned blocks, not a dependency
     from mm_companion.ui.pinned_panel import PinnedBoard
@@ -255,6 +257,7 @@ class BlockCanvas(QWidget):
     """Free-form, scrollable arrangement of the sheet's blocks (see module doc)."""
 
     arrangement_changed = Signal()
+    cramped_changed = Signal(bool)
     block_visibility_changed = Signal(str, bool)
     #: A multi-instance block was built or destroyed at runtime, so a host's
     #: View menu can grow and lose an entry with it.
@@ -324,6 +327,13 @@ class BlockCanvas(QWidget):
         # rows are its top-level children; anything nested inside one of those is
         # a block stacked beside or under another.
         self._page: lt.Split = lt.Split(lt.VERTICAL, ())
+        self._regular_page: lt.Split | None = None
+        self._cramped = False
+        # Reparent rows only once the viewport has settled, never inside Qt's
+        # own splitter layout or while an edit sheet is put away.
+        self._page_fit = QTimer(self)
+        self._page_fit.setSingleShot(True)
+        self._page_fit.timeout.connect(self._fit_page)
         self._hidden: set[str] = set()
         # Where each hidden block was closed from, so reopening restores it there.
         self._anchors: dict[str, Anchor] = {}
@@ -437,6 +447,100 @@ class BlockCanvas(QWidget):
     def page_tree(self) -> lt.Split:
         """The page as a tree — the seam tests and the layout history read."""
         return self._page
+
+    @property
+    def small_screen(self) -> bool:
+        return self._regular_page is not None
+
+    def _previous_page(self) -> lt.Split:
+        """Respect blocks added, closed, floated or pinned during the preview."""
+        page = self._regular_page
+        present = lt.keys(self._page)
+        original = lt.keys(page)
+        for key in original:
+            if key not in present:
+                page = lt.remove(page, key)
+        for key in present:
+            if key not in original:
+                page = lt.append_row(page, key)
+        return lt.as_page(page)
+
+    def _small_page(self, paired: bool) -> lt.Split:
+        keys = lt.keys(self._page)
+        rows = [
+            ["base_info", "character_image"],
+            ["system_info"],
+            ["abilities", "resistances"],
+            ["conditions"],
+            ["skills"],
+            ["advantages"],
+        ]
+        ordered = [key for row in rows for key in row if key in keys]
+        rest = [key for key in keys if key not in ordered]
+        if not paired:
+            return lt.rows_to_page([[key] for key in ordered + rest])
+        pairs = [[key for key in row if key in keys] for row in rows]
+        page = self._default_page([row for row in pairs if row] + [[key] for key in rest])
+        if pairs[0] == rows[0]:
+            portrait = self._frames["character_image"]
+            measure = getattr(portrait.section, "small_screen_width", None)
+            target = measure() if callable(measure) else None
+            if target:
+                # Only seed a new pair. Later image changes leave live dividers alone.
+                width = target + 2 * portrait.frameWidth()
+                first = replace(page.children[0], sizes=(max(width, self.width() - width), width))
+                page = replace(page, children=(first, *page.children[1:]))
+        return page
+
+    def _pairs_fit(self, paired: bool) -> bool:
+        # Allow the stat tables to shed auxiliary columns, but leave each
+        # member of a pair enough room for a name and a value.
+        portrait = self._sizes.get("character_image", RecommendedSize())
+        return prefers_row(self.width(), 2 * portrait.width, paired, SHED_HYSTERESIS)
+
+    def set_small_screen(self, enabled: bool) -> None:
+        """Switch just the edit page. The strip and floating windows stay live."""
+        if enabled == self.small_screen or self._sizes_held:
+            return
+        self._remember_sizes()
+        if enabled:
+            self._regular_page = self._page
+            self._set_page(self._small_page(self._pairs_fit(False)))
+        else:
+            self._set_page(self._previous_page())
+            self._regular_page = None
+        self._relayout()
+        self._settled()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._page_fit.start(0)
+
+    @no_reentry
+    def _fit_page(self) -> None:
+        if self._sizes_held or self._drag_key is not None or not self.isVisible():
+            return
+        wide = sum(self._sizes[k].width for k in ("skills", "advantages") if k in self._sizes)
+        cramped = not prefers_row(self.width(), wide, not self._cramped, SHED_HYSTERESIS)
+        if wide and cramped != self._cramped:
+            self._cramped = cramped
+            self.cramped_changed.emit(cramped)
+        if not self.small_screen:
+            return
+        # Never overwrite a layout the player rearranged. Only swap the two
+        # stock shapes, leaving single rows' chosen heights intact.
+        paired = any(len(row) > 1 for row in self._rows)
+        if self._pairs_fit(paired) == paired or _shape(self._page) != _shape(
+            self._small_page(paired)
+        ):
+            return
+        self._remember_sizes()
+        heights = {tuple(keys): h for keys, h in zip(self._rows, self._row_heights(), strict=True)}
+        page = self._small_page(not paired)
+        sizes = tuple(heights.get(tuple(lt.keys(row)), 0) for row in page.children)
+        self._set_page(replace(page, sizes=sizes))
+        self._relayout()
 
     def _row_index_of(self, key: str) -> int | None:
         for index, row in enumerate(self._rows):
@@ -896,6 +1000,8 @@ class BlockCanvas(QWidget):
             else:
                 self._remember_sizes()
         self._sizes_held = held
+        if not held and self.small_screen:
+            self._page_fit.start(0)
 
     def _remember_sizes(self) -> None:
         """Read the live splitter sizes back into the tree.
@@ -957,6 +1063,9 @@ class BlockCanvas(QWidget):
         """
         if self._board is None:
             return
+        pinned = set(self.pinned_keys())
+        for key, frame in self._frames.items():
+            frame.title_bar.set_pinned(key in pinned)
         if self._board.set_blocks(self._region, self._frames, self._pin_edge):
             # Only when the strip actually rebuilt: its dividers are new widgets
             # then, and connecting the same ones twice would close a block twice.
@@ -978,7 +1087,7 @@ class BlockCanvas(QWidget):
         region = self._region
         # Only while the strip on screen was built for this tree — see
         # _remember_sizes, which has the same rule for the same reason.
-        if _shape(region) == _shape(self._board.panel.region()):
+        if not self._board.panel.collapsed and _shape(region) == _shape(self._board.panel.region()):
             for path, widget in self._board.panel.split_paths():
                 if region is not None:
                     region = self._absorb_sizes(region, path, widget)
@@ -1064,9 +1173,11 @@ class BlockCanvas(QWidget):
                 if instance_template(key) != key
             ],
             "page": lt.to_dict(self._page),
+            **({"regular_page": lt.to_dict(self._previous_page())} if self.small_screen else {}),
             "region": {
                 "edge": self._pin_edge,
                 "extent": self._pin_extent,
+                **({"collapsed": True} if self.strip_collapsed else {}),
                 "root": lt.to_dict(self._region),
             },
             "floating": {key: self._window_geometry(key) for key in self._windows},
@@ -1133,6 +1244,13 @@ class BlockCanvas(QWidget):
         self._on_top.clear()
         was_hidden = self._hidden
         self._set_page(page)
+        self._regular_page = None
+        if "regular_page" in model:
+            keys = set(lt.keys(page))
+            regular = lt.from_dict(model["regular_page"], keys)
+            if set(lt.keys(regular)) == keys:
+                self._regular_page = lt.as_page(regular)
+                self._page_fit.start(0)
         self._hidden = set(hidden)
         self._anchors = anchors
         self._region = region_root
@@ -1146,6 +1264,9 @@ class BlockCanvas(QWidget):
         if self._board is not None:
             # A restored thickness, not one the user dragged — the only place the
             # board is told what it should be rather than asked what it is.
+            raw_region = model.get("region")
+            collapsed = isinstance(raw_region, dict) and raw_region.get("collapsed") is True
+            self._board.set_collapsed(collapsed, restore=True)
             self._board.set_extent(self._pin_extent)
         for key, geom in floating.items():
             self._make_floating(key, geom)
@@ -1337,6 +1458,66 @@ class BlockCanvas(QWidget):
         window.hide()
         window.deleteLater()
 
+    def attach_floating_menu(self, view: QMenu) -> None:
+        menu = view.addMenu("Gather floating blocks")
+        self._before_gather: dict[str, tuple[BlockWindow, QRect]] = {}
+
+        def populate():
+            menu.clear()
+            gather = menu.addAction("Stagger overlapping titles")
+            gather.setEnabled(bool(self._windows) and not self._windows_suspended)
+            gather.triggered.connect(self.gather_floating)
+            if self._before_gather:
+                menu.addAction("Undo gather").triggered.connect(self._undo_gather)
+            menu.addSeparator()
+            if not self._windows:
+                menu.addAction("No floating blocks").setEnabled(False)
+            for key, window in self._windows.items():
+                action = menu.addAction("Raise " + self._frames[key].title.replace("&", "&&"))
+                action.setEnabled(not self._windows_suspended)
+                action.triggered.connect(lambda checked=False, w=window: self._raise_float(w))
+
+        menu.aboutToShow.connect(populate)
+
+    @staticmethod
+    def _raise_float(window: QWidget) -> None:
+        if window.isMinimized():
+            window.showNormal()
+        window.raise_()
+        window.activateWindow()
+
+    def gather_floating(self) -> None:
+        """Move colliding titles only, keeping each window on its own screen."""
+        occupied: list[QRect] = []
+        moved = {}
+        for key, window in self._windows.items():
+            area = window.screen().availableGeometry()
+            rect = window.geometry()
+            step = max(1, self._frames[key].title_bar.height())
+            title = QRect(rect.x(), rect.y(), rect.width(), step)
+            if any(title.intersects(other) for other in occupied):
+                for y in range(area.top(), area.bottom() - rect.height() + 2, step):
+                    candidate = title.translated(0, y - title.y())
+                    if not any(candidate.intersects(other) for other in occupied):
+                        moved[key] = (window, rect)
+                        window.move(candidate.topLeft())
+                        title = candidate
+                        break
+            occupied.append(title)
+        if moved:
+            self._before_gather = moved
+            # Lower titles must remain above the bodies of the earlier windows.
+            for window in sorted(self._windows.values(), key=lambda w: w.y()):
+                window.raise_()
+            self._settled()
+
+    def _undo_gather(self) -> None:
+        for key, (window, rect) in self._before_gather.items():
+            if self._windows.get(key) is window:
+                window.move(fit_to_screen(rect, self, window.minimumSize()).topLeft())
+        self._before_gather.clear()
+        self._settled()
+
     def float_block(self, key: str, pos: QPoint | None = None) -> None:
         """Tear *key* out into its own :class:`BlockWindow`.
 
@@ -1366,13 +1547,10 @@ class BlockCanvas(QWidget):
         frame.show()
         width = max(old_size.width(), frame.sizeHint().width(), frame.minimumSizeHint().width())
         height = max(old_size.height(), frame.sizeHint().height(), frame.minimumHeight())
-        # A block taller than the screen (e.g. a full Powers list) would open past
-        # the bottom of the display with no way to see the rest; cap the window to
-        # the available height so its scroll area takes over instead.
-        height = min(height, self._available_height(window))
         if pos is None:
             pos = QPoint(old_global.x() + 24, old_global.y() + 24)
-        window.setGeometry(pos.x(), pos.y(), width, height)
+        rect = QRect(pos.x(), pos.y(), width, height)
+        window.setGeometry(fit_to_screen(rect, self, window.minimumSize()))
         self._windows[key] = window
         # Before the first show(), which is what makes the flag free — see
         # :func:`~mm_companion.ui.frameless.apply_window_flags`.
@@ -1381,15 +1559,6 @@ class BlockCanvas(QWidget):
 
         self._relayout()
         self._settled()
-
-    @staticmethod
-    def _available_height(window: BlockWindow) -> int:
-        """The usable screen height for a floated window (falls back generously
-        when no screen is resolvable, e.g. headless tests)."""
-        screen = window.screen()
-        if screen is None:
-            return UNBOUNDED
-        return screen.availableGeometry().height()
 
     def _make_floating(self, key: str, geom: dict) -> None:
         """Restore *key* as a floating window at *geom* (used by apply_arrangement)."""
@@ -1401,7 +1570,8 @@ class BlockCanvas(QWidget):
         window.set_frame(frame)
         frame.title_bar.set_floating(True, on_top=on_top)
         frame.show()
-        window.setGeometry(geom["x"], geom["y"], geom["w"], geom["h"])
+        rect = QRect(geom["x"], geom["y"], geom["w"], geom["h"])
+        window.setGeometry(fit_to_screen(rect, self, window.minimumSize()))
         self._windows[key] = window
         window.set_on_top(on_top)
         window.show()
@@ -1523,6 +1693,17 @@ class BlockCanvas(QWidget):
         self._settled()
 
     # -- the pinned strip ----------------------------------------------------
+
+    @property
+    def strip_collapsed(self) -> bool:
+        return self._board is not None and self._board.panel.collapsed
+
+    def set_strip_collapsed(self, collapsed: bool) -> None:
+        if self._board is None or self._region is None or collapsed == self.strip_collapsed:
+            return
+        self._sync_from_board()
+        self._board.set_collapsed(collapsed)
+        self._settled()
 
     def pin_block(
         self, key: str, line: int | None = None, slot: int = 0, new_line: bool = True
@@ -2115,19 +2296,19 @@ class BlockCanvas(QWidget):
             menu.addAction("Move out of the group", lambda: self.split_block_out(key))
         menu.addSeparator()
         if self.is_pinned(key):
-            menu.addAction("Send back to the page", lambda: self.unpin_block(key))
+            menu.addAction("Unpin from sheet", lambda: self.unpin_block(key))
         elif not floating:
-            menu.addAction("Pin to the strip", lambda: self.pin_block(key))
+            menu.addAction("Pin to sheet", lambda: self.pin_block(key))
         if floating:
             menu.addAction("Dock back on the page", lambda: self.dock_block_back(key))
-            on_top = menu.addAction("Keep above other windows")
+            on_top = menu.addAction("Keep on top")
             on_top.setCheckable(True)
             on_top.setChecked(self._wants_on_top(key))
             on_top.toggled.connect(lambda wanted: self.set_block_on_top(key, wanted))
         else:
-            menu.addAction("Pop out into its own window", lambda: self.float_block(key))
+            menu.addAction("Float block", lambda: self.float_block(key))
         menu.addSeparator()
-        menu.addAction("Close", lambda: self.hide_block(key))
+        menu.addAction("Hide block", lambda: self.hide_block(key))
         return menu
 
     def group_menu(self, keys: Sequence[str]) -> QMenu:
@@ -2190,7 +2371,8 @@ class BlockCanvas(QWidget):
         """Show :meth:`block_menu` where the right-click landed."""
         menu = self.block_menu(key)
         if not menu.isEmpty():
-            menu.exec(global_pos)
+            menu.aboutToHide.connect(menu.deleteLater)
+            menu.popup(global_pos)
 
     def dock_block_back(self, key: str) -> None:
         """Bring a floated block back to where it was popped out from.

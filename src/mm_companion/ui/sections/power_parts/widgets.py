@@ -5,6 +5,7 @@ and the effect selector.
 from __future__ import annotations
 
 from PySide6.QtCore import (
+    QSize,
     Qt,
     Signal,
 )
@@ -24,6 +25,7 @@ from mm_companion.core.powers import (
     STRUCTURE_LINKED,
 )
 from mm_companion.ui import theme
+from mm_companion.ui.flow_layout import FlowContainer, FlowLayout
 from mm_companion.ui.power_constructor.canvas import MODE_ARRAY_DYNAMIC
 from mm_companion.ui.rank_pips import RankPips
 from mm_companion.ui.sections.power_parts.helpers import _share_index
@@ -92,7 +94,7 @@ def _lit_width(button: QPushButton) -> int:
     return button.sizeHint().width() + max(0, grew)
 
 
-class _ModeToggle(QWidget):
+class _ModeToggle(FlowContainer):
     """A segmented Independent / Array / Dynamic array / Linked switch for a group.
 
     Mirrors the Power Constructor's mode bar (the same four choices for how parts
@@ -129,9 +131,8 @@ class _ModeToggle(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        row = QHBoxLayout(self)
+        row = FlowLayout(self, spacing=int(theme.metric("space.xs")))
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(int(theme.metric("space.xs")))
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._buttons: dict[str, QPushButton] = {}
@@ -146,6 +147,13 @@ class _ModeToggle(QWidget):
             row.addWidget(button)
         self._group.buttonClicked.connect(self._on_clicked)
         self.set_locked(False)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        # Prefer one strip, but allow a narrow group to wrap between segments.
+        row = self.layout()
+        widths = [row.itemAt(i).sizeHint().width() for i in range(row.count())]
+        width = sum(widths) + row.spacing() * (len(widths) - 1)
+        return QSize(width, self.minimumHeight())
 
     def _on_clicked(self, button: QPushButton) -> None:
         for mode, candidate in self._buttons.items():

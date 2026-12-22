@@ -68,6 +68,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QSizePolicy,
     QSlider,
@@ -173,7 +174,7 @@ NOT_SENT = "The roll could not be sent to the session."
 
 # What the chip and the readout say while a trait is loaded. Both are part of the
 # same guard: a loaded chip arms the die, so the panel has to be obvious about it.
-CHIP_PREFIX = "🎲 "
+CHIP_PREFIX = "Ready · "
 IDLE_PROMPT = "Click the die to roll."
 #: Written in the chip's empty slot.
 CHIP_SLOT_HINT = "Click a trait on a sheet to roll it"
@@ -1468,6 +1469,7 @@ class DiceRollerPanel(
 
         self._die_button = QPushButton()
         self._die_button.setObjectName("dieButton")
+        self._die_button.setAccessibleName("Roll die")
         self._die_button.setFlat(True)
         self._die_button.setCursor(Qt.CursorShape.PointingHandCursor)
         # Not ``_start_roll`` itself: ``clicked`` passes its ``checked`` flag to a slot
@@ -1610,6 +1612,8 @@ class DiceRollerPanel(
         self._die_button.setStyleSheet(
             "#dieButton, #dieButton:hover, #dieButton:pressed, #dieButton:disabled"
             " { border: none; background: transparent; }"
+            f"#dieButton:focus {{ border: {int(theme.metric('focus.width'))}px solid "
+            f"{theme.color('focus.ring')}; }}"
         )
         if token is None:
             self._die_button.setGraphicsEffect(None)
@@ -1635,6 +1639,11 @@ class DiceRollerPanel(
 
     def eventFilter(self, watched, event) -> bool:  # noqa: ANN001, N802 - Qt override
         """The die's hover: a faint halo says it can be clicked."""
+        if watched is getattr(self, "_die_button", None) and event.type() == QEvent.Type.KeyPress:
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if not event.isAutoRepeat():
+                    self._die_button.click()
+                return True
         if watched is getattr(self, "_die_button", None) and event.type() in (
             QEvent.Type.Enter,
             QEvent.Type.Leave,
@@ -1677,6 +1686,17 @@ class DiceRollerPanel(
         self._quick_flow.setContentsMargins(0, 0, 0, 0)
         self._quick_container.reordered.connect(self._reorder_quick_roll)
         layout.addWidget(self._quick_container)
+        self._quick_menu_button = QToolButton()
+        self._quick_menu_button.setAccessibleName("Quick rolls")
+        self._quick_menu_button.setToolTip("Quick rolls — load, roll or remove a saved check")
+        self._quick_menu_button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._quick_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self._quick_menu_button)
+        menu.aboutToShow.connect(self._fill_quick_menu)
+        self._quick_menu_button.setMenu(menu)
+        layout.addWidget(self._quick_menu_button)
+        self._quick_menu_button.hide()
+        self._quick_container.widthChanged.connect(self._sync_quick_menu)
         part.hide()
         return part
 
@@ -1693,6 +1713,7 @@ class DiceRollerPanel(
             self._request_dc,
             self._request_button,
             self._quick_container,
+            self._quick_menu_button,
             self._actions_button,
         ]
 
@@ -1801,6 +1822,12 @@ class DiceRollerPanel(
         muted = theme.color("text.muted.rich")
         preview, breakdown = self.staged_preview()
         html = f"<b>{preview}</b><br>" if preview else ""
+        if self._transient and self._spec is not None:
+            from html import escape
+
+            targets = ", ".join(self._spec.targets)
+            target = f" · {targets}" if targets else ""
+            html += f"<b>Roll {escape(self._spec.label + target)}</b><br>"
         html += f"<span style='color:{muted}'>{IDLE_PROMPT}</span>"
         before = self._readout.text()
         self._readout.setText(html)
@@ -1879,6 +1906,7 @@ class DiceRollerPanel(
         self.load_spec(spec, minion=minion)
         self._prepared_before = before
         self._transient = True
+        self._prompt_readout(replace_result=True)
         return True
 
     def roll_spec(

@@ -106,6 +106,16 @@ def test_narrow_the_outer_steps_go(qapp) -> None:
     assert not controls.tight
 
 
+def test_shrinking_sheds_steps_before_clipping_the_modifier_label(qapp):
+    panel = _panel(qapp)
+    controls = panel._controls
+    label = controls.rows()[0].label
+    for width in range(240, 160, -5):
+        panel.resize(width, 500)
+        qapp.processEvents()
+        assert label.width() >= label.sizeHint().width()
+
+
 def test_aim_says_both_dice_and_which_was_kept() -> None:
     working = roll_working(15, 4, other_die=4)
     assert "best of 4 and 15" in working and "19" in working

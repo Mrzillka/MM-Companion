@@ -926,7 +926,11 @@ def build(target: str):
             from mm_companion.core.session.model import new_session
             from mm_companion.ui.session_bridge import SessionBridge, set_active_session
 
-            bridge = SessionBridge()
+            class DemoBridge(SessionBridge):
+                # The peer's simulated tumble outlasts the screenshot delay.
+                PEER_ROLL_DELAY_MS = 0
+
+            bridge = DemoBridge()
             bridge.host(new_session("The Table"), port=0, bind="127.0.0.1")
             set_active_session(bridge)
             sheet.sync_session()
@@ -949,6 +953,7 @@ def build(target: str):
             bridge.server._rng = _fixed_rng(6)  # and the save fails
             dice_module.ROLL_DURATION_MS = 0  # no tumble, so the shot is deterministic
             chip.click()
+            panel._start_roll()  # The follow-up button loads the save.
             _pump(_app())
             win._driver_bridge = bridge  # keep it alive for the screenshot
             return win
@@ -1026,8 +1031,9 @@ def build(target: str):
         return win
     elif target in ("settings", "settings-demo"):
         from mm_companion.ui.settings import SettingsWindow
+        from mm_companion.ui.settings.theme_page import ThemePage
 
-        win = SettingsWindow()
+        win = SettingsWindow(page=ThemePage.title)
         if target == "settings-demo":
             # Duplicate the active preset, dress it in Slate Dark's surfaces, and
             # recolour the accent — driven through the page's own handlers, so the
@@ -1036,7 +1042,7 @@ def build(target: str):
             from mm_companion.ui import theme as theme_module
             from mm_companion.ui.settings.token_editor import seed_styled_surfaces
 
-            page = win._pages[0]
+            page = win._stack.currentWidget()
             source = page._editor.draft()
             copy = source.__class__(
                 **{

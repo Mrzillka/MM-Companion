@@ -141,7 +141,7 @@ def test_power_active_toggle_drops_the_bonus_live(qapp: QApplication) -> None:
 
 
 def _pl_warning_shown(sheet: CharacterSheet) -> bool:
-    """Whether any power card is showing the ⚠ Power-Level-breach marker.
+    """Whether any power card is showing a Power Level warning.
 
     Flushes the bus first, because the power cards' ``refresh`` is a **coalescing**
     subscriber: an edit arms it and the redraw happens once when the turn settles,
@@ -150,10 +150,12 @@ def _pl_warning_shown(sheet: CharacterSheet) -> bool:
     running app's event loop does a moment later; a test that reads the widgets in
     the same breath as the edit has to say so.
     """
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QPushButton
 
     sheet.bus.flush()
-    return any(label.text() == "⚠" for label in sheet.powers.findChildren(QLabel))
+    return any(
+        button.text() == "Power warning" for button in sheet.powers.findChildren(QPushButton)
+    )
 
 
 def test_raising_an_ability_re_derives_the_power_cards(qapp: QApplication) -> None:

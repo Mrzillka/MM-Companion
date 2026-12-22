@@ -15,10 +15,11 @@ from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 from mm_companion.ui import theme
 from mm_companion.ui.cards.drag import NODE_MIME
 from mm_companion.ui.drop_feedback import DropFeedback
+from mm_companion.ui.flow_layout import FlowContainer
 from mm_companion.ui.widgets import discard_widget
 
 
-class GroupHeader(QWidget):
+class GroupHeader(FlowContainer):
     """A group's title bar, which also acts as a drop target that *wraps* the group.
 
     Dropping a card onto a group's bar groups the whole group with the dragged node
